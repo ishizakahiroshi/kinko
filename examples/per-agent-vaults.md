@@ -13,8 +13,7 @@
 POSIX shell で repo root から実行する。新規作成は hard link 対応の
 ローカル FS が必要。
 
-まずエージェント2つ分の一時 directory を用意する。`add` のたびに残る世代も
-同じ一時 directory へ向け、利用者の設定ディレクトリに合成 vault の世代を残さない。
+まずエージェント2つ分の一時 directory を用意する。
 
 ```sh
 demo=$(mktemp -d)
@@ -55,6 +54,24 @@ OTHER_TOKEN=${kinko:example-service/agent-b-token}
 自分の値で展開されて成功する。つまり保管庫の中身そのものが、
 そのエージェントが template 経由で受け取れる秘密の上限になる。
 
-終了後は一時 directory ごと削除する。`KINKO_VAULT`・`KINKO_GENERATIONS_DIR`・`KINKO_PASSWORD` は
+### agent-a の写しだけで復旧する
+
+`KINKO_VAULT` を agent-a に戻し、合成 vault の世代を同じ一時 directory 内の保存先へ転送する。
+
+```sh
+export KINKO_VAULT="$demo/agent-a/vault.age"
+mkdir "$demo/copy" "$demo/replacement"
+go run . --master-password backup add "$demo/copy"
+go run . --master-password backup push
+go run . --master-password backup verify "$demo/copy"
+go run . --master-password backup list
+```
+
+1. `verify` の出力が `current: true` であることを確認する。`list` の `current` 行の世代 ID を使い、`go run . --master-password backup restore <世代ID> "$demo/restored.age"` で復元する。同じ復元先をもう一度指定すると失敗し、既存の内容は保持される。
+2. 原本と手元の世代を失った場合を試す。`$demo/copy/kinko-backup` 配下で、上の世代 ID から始まる名前の `.age` が 1 件であることを確認し、`$demo/replacement/vault.age` にコピーする。`KINKO_VAULT` をそのコピーへ、`KINKO_GENERATIONS_DIR` を空の `$demo/replacement/generations` へ向ける。`go run . --master-password list` は agent-a のパスワードで元の名前を返し、agent-b のパスワードでは失敗する。復元後の原本と旧原本を並行更新しない。
+
+Windows の一時領域で両経路を実測し、コピーからの `get` が合成値と一致することもプロセス内で確認した。同一ディスクで試したため、ホストの消失への備えには別媒体への転送とパスワードの別保管が必要になる。
+
+終了後は一時 directory ごと削除する。`KINKO_VAULT`、`KINKO_GENERATIONS_DIR`、`KINKO_PASSWORD` は
 検証用 shell のみに設定し、実運用の保管庫パスへ流用しない。
 non-TTY の入力契約は [README](README.md) の値省略 `add` の説明と同じ。
