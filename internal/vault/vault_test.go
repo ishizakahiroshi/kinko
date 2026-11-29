@@ -63,6 +63,43 @@ func Test保管庫は書いた内容をそのまま読み戻せる(t *testing.T)
 	}
 }
 
+// 不正な UTF-8 を受け入れると、保存時の JSON で U+FFFD へ黙って置き換わり、
+// 名前が衝突すると重複 key の保管庫が書かれて以後開けなくなる。
+// Set の時点で拒否し、保存した保管庫が開けるままであることを確かめる。
+func TestSetは不正なUTF8の名前と値を拒否し保管庫は開けるまま(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "vault.age")
+	v, err := Create(path, testPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct{ name, value string }{
+		{"example-service/\xe9", "synthetic-value"},
+		{"example-service/\xff", "synthetic-value"},
+		{"example-service/token", "synthetic\xffvalue"},
+	}
+	for _, c := range cases {
+		if err := v.Set(c.name, c.value); !errors.Is(err, ErrInvalidUTF8) {
+			t.Errorf("Set(名前 %d byte, 値 %d byte) err = %v, want ErrInvalidUTF8", len(c.name), len(c.value), err)
+		}
+	}
+	if v.Count() != 0 {
+		t.Fatalf("拒否したはずの項目が残っている: %d 件", v.Count())
+	}
+	if err := v.Set("example-service/token", "synthetic-value"); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.Save(testPassword); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := Open(path, testPassword)
+	if err != nil {
+		t.Fatalf("保存後に開けない: %v", err)
+	}
+	if reopened.Count() != 1 {
+		t.Fatalf("件数 = %d, want 1", reopened.Count())
+	}
+}
+
 func Test違うパスワードでは開けない(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "vault.age")
 
