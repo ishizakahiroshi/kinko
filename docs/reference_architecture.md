@@ -341,6 +341,7 @@ future formatは更新を要求し、provider credentialのvault ID不一致はs
 | 子へマスターパスワードを渡さない | `TestChildEnvironmentDoesNotInheritVaultPassword` |
 | 親環境の同じ名前よりテンプレートの値が子へ届く | `TestTemplateValueWinsOverParentEnvironment` |
 | テンプレートで予約変数を再注入させない | `TestExpandRejectsReservedPasswordVariable` |
+| 停止の signal で `run` が子より先に終わらない | `TestRunWaitsForChildAfterStopSignal` |
 | テンプレートの 1 行の上限 | `TestExpandLineLengthLimit` |
 | 変更前後の世代と lineage | `TestGenerationsKeepEveryStepAndLinkLineage`, `TestLegacyVaultBaselineIsStored` |
 | 世代を保存できなければ原本を変えない・中断候補と印の修復 | `TestGenerationStoreFailureLeavesVaultUnchanged`, `TestInterruptedSavesAreReconciled` |

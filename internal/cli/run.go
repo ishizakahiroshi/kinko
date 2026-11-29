@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"regexp"
 	"strings"
 	"syscall"
@@ -91,7 +92,22 @@ done:
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 
-	if err := cmd.Run(); err != nil {
+	// From here kinko only waits for the child. A stop signal (Ctrl+C, SIGTERM)
+	// must not end kinko first: the child would keep running without its parent
+	// and the exit code contract would be lost. Registered after the vault is
+	// opened so Ctrl+C still cancels the password prompt.
+	signals := make(chan os.Signal, 4)
+	signal.Notify(signals, runSignals...)
+	defer signal.Stop(signals)
+
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("kinko: コマンドを実行できません: %w", err)
+	}
+	done := make(chan struct{})
+	go relayRunSignals(signals, cmd.Process, done)
+	err = cmd.Wait()
+	close(done)
+	if err != nil {
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {
 			// 子プロセスの終了コードをそのまま返す。ラップすると
@@ -103,6 +119,21 @@ done:
 		return fmt.Errorf("kinko: コマンドを実行できません: %w", err)
 	}
 	return nil
+}
+
+// relayRunSignals holds the stop signals kinko receives while the child runs
+// and forwards the ones that only kinko received (see forwardRunSignal).
+func relayRunSignals(signals <-chan os.Signal, child *os.Process, done <-chan struct{}) {
+	for {
+		select {
+		case <-done:
+			return
+		case sig := <-signals:
+			if forwardRunSignal(sig) {
+				_ = child.Signal(sig)
+			}
+		}
+	}
 }
 
 // loadEnv はenvFileを読み、${kinko:...}参照を実値へ展開したKEY=VALUE一覧を返す。

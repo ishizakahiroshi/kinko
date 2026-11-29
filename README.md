@@ -126,6 +126,9 @@ APP_MODE=development
 kinko run --env-file .env.tmpl -- your-command --flag
 ```
 
+子の実行中に Ctrl+C を押したり `kinko` へ SIGTERM が送られたりしても、`kinko` は子より先に終わらず、
+子の終了を待って同じ終了コードで終わります（`kinko` だけに届いた SIGTERM / SIGHUP は子へ転送します）。
+
 実値を埋めた `.env` ファイルは作りません。`KINKO_PASSWORD` を自動処理で使った場合も、
 そのマスターパスワードは子プロセスの環境から除外します。テンプレート側で
 `KINKO_PASSWORD` を設定することも拒否します。

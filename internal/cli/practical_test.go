@@ -7,9 +7,11 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ishizakahiroshi/kinko/internal/vault"
 )
@@ -286,6 +288,20 @@ func TestPracticalCLIHelper(t *testing.T) {
 		err = BackupWithOptions(args[1:], options)
 	case "marker":
 		err = os.WriteFile(args[1], nil, 0o600)
+	case "wait-signal":
+		// A synthetic child that ends with 42 when the stop signal reaches it.
+		// It writes the marker only after it is ready to receive the signal.
+		stop := make(chan os.Signal, 1)
+		signal.Notify(stop, helperStopSignals()...)
+		if err := os.WriteFile(args[1], nil, 0o600); err != nil {
+			os.Exit(72)
+		}
+		select {
+		case <-stop:
+			os.Exit(42)
+		case <-time.After(10 * time.Second):
+			os.Exit(73)
+		}
 	case "child":
 		for _, entry := range os.Environ() {
 			name, _, _ := strings.Cut(entry, "=")
