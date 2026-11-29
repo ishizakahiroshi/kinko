@@ -171,7 +171,9 @@ master passwordでsource vaultを開き、この端末のOS providerへcredentia
   configured、availableだけを表示し、vaultもOS credentialも変更しない
 - 実保存はTTYでだけ実行でき、`--yes`を指定しない場合は確認を求める
 - 既存credentialを更新するには`--replace`を指定する。旧credentialを先に削除する方式へは
-  黙って切り替えない
+  黙って切り替えない。Linuxで既存credentialが今の既定以外のcollectionにある場合（keyringの既定を
+  変えた後など）は、2件目を作らずに`already-configured`として止まる。`kinko unlock disable`の後に
+  setupをやり直す
 - legacy format 1 vaultの実setupでは、provider credentialとの照合用`vault_id`を暗号化JSONへ
   追加保存する。provider保存失敗後もmaster passwordで開ける
 - Windowsは`RtlGetVersion`で実ビルド番号を確認し、build 22000未満では`unsupported`として
