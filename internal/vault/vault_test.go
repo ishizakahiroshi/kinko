@@ -100,6 +100,21 @@ func TestSetは不正なUTF8の名前と値を拒否し保管庫は開けるま�
 	}
 }
 
+func Test親ディレクトリが無い保管庫はinitの案内を出す(t *testing.T) {
+	for name, path := range map[string]string{
+		"file":   filepath.Join(t.TempDir(), "vault.age"),
+		"parent": filepath.Join(t.TempDir(), "not-created-yet", "vault.age"),
+	} {
+		_, err := Open(path, testPassword)
+		if err == nil || !strings.Contains(err.Error(), "kinko init") {
+			t.Fatalf("%s: Open(missing) = %v, want the kinko init guidance", name, err)
+		}
+		if _, statErr := os.Stat(filepath.Dir(path)); name == "parent" && !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatalf("Open created the missing parent directory: %v", statErr)
+		}
+	}
+}
+
 func Test違うパスワードでは開けない(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "vault.age")
 

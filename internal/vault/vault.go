@@ -121,12 +121,16 @@ func Open(path, password string) (*Vault, error) {
 
 	canonical, err := canonicalPath(path, false)
 	if err != nil {
+		// Before the first init the parent folder does not exist either.
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, missingVaultError(path)
+		}
 		return nil, err
 	}
 	raw, err := os.ReadFile(canonical)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return nil, fmt.Errorf("kinko: 保管庫がありません（kinko init で作成してください）: %s", path)
+			return nil, missingVaultError(path)
 		}
 		return nil, fmt.Errorf("kinko: 保管庫を読めません: %w", err)
 	}
@@ -167,6 +171,10 @@ func Open(path, password string) (*Vault, error) {
 	}
 
 	return &Vault{path: canonical, doc: doc, snapshot: sha256.Sum256(raw), loaded: true}, nil
+}
+
+func missingVaultError(path string) error {
+	return fmt.Errorf("kinko: 保管庫がありません（kinko init で作成してください）: %s", path)
 }
 
 // Get は秘密を1件取り出す。
