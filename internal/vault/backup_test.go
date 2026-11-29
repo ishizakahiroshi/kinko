@@ -148,6 +148,89 @@ func TestVerifyDestinationOpensTheLiveCopyAndDetectsDamage(t *testing.T) {
 	}
 }
 
+func TestDestinationStatesRejectsMalformedVerifiedRecord(t *testing.T) {
+	v, _, d := newVaultWithDestination(t)
+	saveValue(t, v, "verified")
+	v.Push(time.Time{})
+	record := filepath.Join(v.destinationCollection(d), verifiedFileName)
+
+	stateFor := func(t *testing.T) DestinationState {
+		t.Helper()
+		states := v.DestinationStates()
+		if len(states) != 1 || states[0].Err != nil {
+			t.Fatalf("states = %+v", states)
+		}
+		return states[0]
+	}
+	requireInvalid := func(t *testing.T) {
+		t.Helper()
+		st := stateFor(t)
+		if st.VerifiedAt != "" || st.VerifiedPrefix != "" || !st.VerifiedInvalid {
+			t.Fatalf("malformed record was accepted: at=%q prefix=%q invalid=%v",
+				st.VerifiedAt, st.VerifiedPrefix, st.VerifiedInvalid)
+		}
+	}
+	writeRecord := func(t *testing.T, content string) {
+		t.Helper()
+		if err := os.RemoveAll(record); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(record, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Run("well-formed", func(t *testing.T) {
+		writeRecord(t, "0123456789ab 2026-01-02T03:04:05Z\n")
+		st := stateFor(t)
+		if st.VerifiedPrefix != "0123456789ab" || st.VerifiedAt != "2026-01-02T03:04:05Z" || st.VerifiedInvalid {
+			t.Fatalf("well-formed record = %+v", st)
+		}
+	})
+	for name, content := range map[string]string{
+		"control sequence": "\x1b]0;synthetic\x07 2026-01-02T03:04:05Z\n",
+		"escape in time":   "0123456789ab \x1b[2J\n",
+		"not hex":          "zzzzzzzzzzzz 2026-01-02T03:04:05Z\n",
+		"short prefix":     "0123456789 2026-01-02T03:04:05Z\n",
+		"upper hex":        "0123456789AB 2026-01-02T03:04:05Z\n",
+		"not a time":       "0123456789ab yesterday\n",
+		"oversized":        "0123456789ab 2026-01-02T03:04:05Z" + strings.Repeat(" ", 200) + "\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			writeRecord(t, content)
+			requireInvalid(t)
+		})
+	}
+	t.Run("directory", func(t *testing.T) {
+		if err := os.RemoveAll(record); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(record, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		requireInvalid(t)
+		if err := os.Remove(record); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("planted link", func(t *testing.T) {
+		outside := filepath.Join(t.TempDir(), "outside-record")
+		if err := os.WriteFile(outside, []byte("0123456789ab 2026-01-02T03:04:05Z\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_ = os.RemoveAll(record)
+		symlinkOrSkip(t, outside, record)
+		requireInvalid(t)
+	})
+	t.Run("absent", func(t *testing.T) {
+		_ = os.RemoveAll(record)
+		st := stateFor(t)
+		if st.VerifiedAt != "" || st.VerifiedInvalid {
+			t.Fatalf("absent record = %+v, want never verified", st)
+		}
+	})
+}
+
 func symlinkOrSkip(t *testing.T, target, link string) {
 	t.Helper()
 	if err := os.Symlink(target, link); err != nil {

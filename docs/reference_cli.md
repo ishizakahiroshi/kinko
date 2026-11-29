@@ -213,7 +213,9 @@ statusはvaultを開かず、vault fileやbackupを変更しない。
 
 - `backup status`: 標準出力へ `generations`（確定済みの世代数）、`latest`、`interrupted`（途中で止まった変更の世代数）、
   `usage`（使用量 / 上限）、`destinations` と保存先ごとの `state`（`ok` / `offline` / `mismatch` / `error`）、
-  `same-disk`（`true` / `false` / `unknown`）、`pending`（未転送数）、`verified` を出す。別のディスクと確認できた
+  `same-disk`（`true` / `false` / `unknown`）、`pending`（未転送数）、`verified`（`<時刻> <hash 先頭 12 文字>` /
+  `never` / `invalid`）を出す。保存先の確認記録が通常のファイルでない・128 byte を超える・hash 先頭と RFC 3339 の
+  時刻の形でないときは、中身を出さずに `invalid` と出す。別のディスクと確認できた
   保存先が 0 件なら、標準エラーへ「PC の故障・紛失には備えられていません」を出す。
 - `backup list`: 手元の世代を新しい順に `<hash 先頭 12 文字>  <時刻>  <大きさ>  <current|saved|interrupted>` で出す。
   中身は開かない。

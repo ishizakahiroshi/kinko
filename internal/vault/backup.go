@@ -55,6 +55,9 @@ type DestinationState struct {
 	Pending        int
 	VerifiedAt     string
 	VerifiedPrefix string
+	// VerifiedInvalid means a verification record exists but is not a regular
+	// file of the expected form; its content is never shown.
+	VerifiedInvalid bool
 }
 
 // PushResult reports one destination after a push attempt.
@@ -495,16 +498,65 @@ func (v *Vault) DestinationStates() []DestinationState {
 			} else {
 				state.Pending = len(pending)
 			}
-			if raw, err := os.ReadFile(filepath.Join(col, verifiedFileName)); err == nil {
-				fields := strings.Fields(string(raw))
-				if len(fields) == 2 {
-					state.VerifiedPrefix, state.VerifiedAt = fields[0], fields[1]
-				}
-			}
+			state.VerifiedPrefix, state.VerifiedAt, state.VerifiedInvalid = readVerifiedRecord(col)
 		}
 		out = append(out, state)
 	}
 	return out
+}
+
+// maxVerifiedRecord bounds the verification record. A well-formed record is a
+// 12-character prefix, a space, an RFC 3339 time and a newline.
+const maxVerifiedRecord = 128
+
+// readVerifiedRecord reads the verification record with the same care as the
+// writer: the destination may be writable by others, so a link, a FIFO, an
+// oversized file or content that is not a lowercase 12-character hex prefix
+// and an RFC 3339 time is reported as invalid and never shown.
+func readVerifiedRecord(col string) (prefix, at string, invalid bool) {
+	path := filepath.Join(col, verifiedFileName)
+	before, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", "", false
+	}
+	if err != nil || !before.Mode().IsRegular() {
+		return "", "", true
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return "", "", true
+	}
+	defer f.Close()
+	after, err := f.Stat()
+	if err != nil || !after.Mode().IsRegular() || !os.SameFile(before, after) {
+		return "", "", true
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, maxVerifiedRecord+1))
+	if err != nil || len(raw) > maxVerifiedRecord {
+		return "", "", true
+	}
+	fields := strings.Fields(string(raw))
+	if len(fields) != 2 || !isLowerHex(fields[0], 12) {
+		return "", "", true
+	}
+	when, err := time.Parse(time.RFC3339, fields[1])
+	if err != nil {
+		return "", "", true
+	}
+	return fields[0], when.UTC().Format(time.RFC3339), false
+}
+
+func isLowerHex(s string, n int) bool {
+	if len(s) != n {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 // VerifyResult reports a destination check.

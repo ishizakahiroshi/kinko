@@ -133,9 +133,12 @@ func backupStatus(args []string, options CommandOptions) error {
 		} else {
 			fmt.Println("  pending: unknown")
 		}
-		if st.VerifiedAt != "" {
+		switch {
+		case st.VerifiedInvalid:
+			fmt.Println("  verified: invalid")
+		case st.VerifiedAt != "":
 			fmt.Printf("  verified: %s %s\n", st.VerifiedAt, st.VerifiedPrefix)
-		} else {
+		default:
 			fmt.Println("  verified: never")
 		}
 	}
