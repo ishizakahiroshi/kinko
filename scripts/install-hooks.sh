@@ -6,8 +6,11 @@
 #   - Ensures the .githooks/pre-commit is executable (POSIX only).
 #
 # Why:
-#   secrets-scan layer 2 needs a hook that survives `git clone`. The default
-#   .git/hooks/ is not tracked, so we use core.hooksPath -> .githooks/.
+#   A tracked hook survives `git clone`. The default .git/hooks/ is not
+#   tracked, so we use core.hooksPath -> .githooks/.
+#   Note: .githooks/pre-commit currently runs no secrets or watchlist scan.
+#   This repository has no secrets-scan layer 2; the CI workflow
+#   (.github/workflows/secrets-scan.yml) runs the structural patterns only.
 #
 # Pairs with: scripts/install-hooks.ps1 (Windows equivalent).
 # Conflicts with: husky (also sets core.hooksPath). Use one or the other.
