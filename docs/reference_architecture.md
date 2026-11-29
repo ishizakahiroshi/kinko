@@ -121,9 +121,10 @@ TTY command
 OS credentialにはvault pathそのものではなく、正規化絶対pathをhashしたroute keyを使う。
 credential payloadの`vault_id`と暗号化JSON内のIDを照合するため、同じpathへ別vaultを置いた
 場合の取り違えを黙ってpassword promptへ流さない。WindowsはRtlGetVersionでbuild 22000以上かを先に
-確認し、旧buildではHello interopとCredential Managerを呼ばない。対応buildではCheckAvailabilityAsyncで利用可能性と
-active application HWNDを確認し、UserConsentVerifierの成功後に
-Credential Managerを読む`application-gated`、macOSはKeychain access controlに任せる
+確認し、旧buildではHello interopとCredential Managerを呼ばない。対応buildではCredential Managerに登録が
+あるかを本人確認の前に確かめ（未登録ならHelloを出さずmaster passwordへfallback）、CheckAvailabilityAsyncで
+利用可能性とactive application HWNDを確認し、UserConsentVerifierの成功後に
+Credential Managerのcredentialを使う`application-gated`、macOSはKeychain access controlに任せる
 `credential-bound`、Linux Secret Serviceはlogin keyringの状態を保証しないため
 `session-protected`と表示する。
 
@@ -252,8 +253,9 @@ OS credentialが無くてもmaster passwordがあれば復旧できる。source�
 export先へ引き継ぐため、同じ論理vaultとして扱える。
 
 password違いまたはage暗号文の破損は、ageの制約上 `ErrWrongPassword` として同じ扱いになる。
-future formatは更新を要求し、provider credentialのvault ID不一致はstale credentialとして
-停止する。これらを越える自動復旧、Google Drive API、cloud同期の監視はkinkoの責務ではない。
+future formatは更新を要求し、provider credentialのpasswordで開けない場合とvault ID不一致はstale
+credentialとして停止する。provider credentialを得た後でも、保管庫が無い・読めない・新しい形式などの
+理由は、その理由のまま表示して停止する（password promptへは進まない）。これらを越える自動復旧、Google Drive API、cloud同期の監視はkinkoの責務ではない。
 
 変更前後の暗号文は、原本のフォルダの外（OS の利用者データ領域）へ自動で世代保存する（上の「手元の世代」。
 同じ disk なので PC 全損の備えには数えない）。利用者が `kinko backup add` で指定した保存先（別媒体・別 PC）へは

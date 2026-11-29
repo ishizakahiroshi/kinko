@@ -3,6 +3,7 @@ package unlock
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -265,6 +266,41 @@ func TestOpenVaultProviderPasswordFailureStopsWithoutPasswordFallback(t *testing
 	}
 	if readerCalled {
 		t.Fatal("credential staleでpassword fallbackが呼ばれました")
+	}
+}
+
+func TestOpenVaultProviderCredentialWithMissingVaultReportsVaultError(t *testing.T) {
+	path, id := createTestVault(t)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	provider := &FakeProvider{
+		UnlockValue: Credential{Password: testMasterPassword, VaultID: id},
+	}
+	readerCalled := false
+	result, err := OpenVault(context.Background(), path, OpenOptions{
+		Provider:    provider,
+		Interactive: true,
+		ReadPassword: func(string) (string, error) {
+			readerCalled = true
+			return testMasterPassword, nil
+		},
+	})
+	if result != nil {
+		t.Fatalf("保管庫が無いのにresultが返りました: %#v", result)
+	}
+	var mismatch CredentialMismatchError
+	if errors.As(err, &mismatch) {
+		t.Fatalf("error = %v, want the vault open error instead of a credential mismatch", err)
+	}
+	if err == nil || !strings.Contains(err.Error(), "kinko init") {
+		t.Fatalf("error = %v, want the missing-vault guidance", err)
+	}
+	if readerCalled {
+		t.Fatal("保管庫が無いときにpassword fallbackが呼ばれました")
+	}
+	if strings.Contains(err.Error(), testMasterPassword) || strings.Contains(err.Error(), id) {
+		t.Fatalf("errorにsecretまたはvault IDが含まれています: %v", err)
 	}
 }
 
