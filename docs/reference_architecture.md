@@ -205,8 +205,13 @@ CLI が stderr に 1 行の注意を出す。
 保存先には `kinko-backup/<collection>/` を作り、乱数の目印 `.kinko-destination` を置く。転送の前後に、root が
 あること・目印が一致すること・ディスク識別が登録時と同じことを確かめ、違えば何も写さない。保存先の root が
 消えても kinko は作り直さない（抜いた USB の mount point が空の local folder に変わる事故を、目印の不一致で止める）。
-写すのは確定済みの世代だけで、新規の名前として追記し、削除・整理・上書きは伝えない。保存先に無い世代は手元の
-保持の整理から外す。ディスク識別は volume / filesystem の単位で、同じ物理ディスクの別 partition や、物理的に
+写すのは確定済みの世代だけで、新規の名前として追記し、削除・整理・上書きは伝えない。写しは hard link で公開する
+ので、保存先も hard link に対応した filesystem である必要がある。登録（`backup add`）のときに collection の中で
+hard link を試し、作れなければ目印を書く前に登録を拒む（FAT / exFAT の USB メモリは保存先に使えない）。
+保存先に正しい写しが無い世代は手元の保持の整理から外す。整理で消す候補になった世代に限り、保存先の同じ名前の
+file が通常 file で、大きさが手元と同じで、中身の hash が名前と一致するかを読み戻して確かめ、合わなければ
+（壊れた写し・置かれた別の file・リンク）写していないものとして手元に残す。`pending` の数え方は名前の有無のままで、
+壊れた写しは `verify` で見つける。ディスク識別は volume / filesystem の単位で、同じ物理ディスクの別 partition や、物理的に
 同じ場所に置いた媒体までは見分けられない（PC 外かどうかの最終確認は利用者に残る）。
 保存先は共有フォルダのように他人が書き込める場合があるため、kinko が作る `kinko-backup` と `<collection>` が
 symlink / junction になっていたら、登録・転送・確認のどれでも使わない（root 自体は利用者が選んだ mount point や
@@ -340,6 +345,7 @@ future formatは更新を要求し、provider credentialのvault ID不一致はs
 | PC 外への追記だけの転送・抜いた保存先の取り違え | `TestPushCopiesCommittedGenerationsAppendOnly`, `TestOfflineDestinationIsNotRecreatedAndProtectsGenerations` |
 | 保存先の確認・非上書きの復元 | `TestVerifyDestinationOpensTheLiveCopyAndDetectsDamage`, `TestRestoreWritesANewFileAndLeavesTheVault` |
 | 保存先に置かれたリンクを辿らない | `TestVerifyDoesNotWriteThroughAPlantedLink`, `TestLinkedBackupFolderIsNotUsed` |
+| hard link 非対応の保存先を登録しない・壊れた写しの世代を整理しない | `TestAddDestinationRejectsFilesystemWithoutHardLinks`, `TestPruneKeepsGenerationWhoseDestinationCopyIsDamaged` |
 | 書き込みと転送の同時実行・時計の巻き戻り | `TestPushWhileWritingKeepsDestinationConsistent`, `TestClockRollbackDoesNotLoseGenerations` |
 | 製品の scrypt の強さ（test だけ下げる） | `TestProductionSaveKeepsDefaultScryptWorkFactor` |
 | backup command の一連操作と出力に値が出ない | `TestBackupCommandsEndToEnd`, `TestBackupOutputHasNoSecretValues` |
@@ -352,7 +358,7 @@ case-insensitive password 非継承を検査する。`TestGetClosedStdoutFailsIn
 各 SHA で何が実行できたか、skip と実機未確認は案件 report に記録し、test の存在だけで成功としない。
 release 前には対象 OS の実 CLI と native user-presence を別々に再確認する必要がある。
 
-FAT / exFAT など hard link 非対応 FS での新規作成・export は非対応であり、安全に失敗する。
+FAT / exFAT など hard link 非対応 FS での新規作成・export・`backup add` の保存先は非対応であり、安全に失敗する。
 未検証の FS を対応済みとは扱わない。
 
 ## CI toolchain と native source 検査

@@ -260,6 +260,88 @@ func TestRestoreWritesANewFileAndLeavesTheVault(t *testing.T) {
 	}
 }
 
+// A destination on a filesystem without hard links (FAT / exFAT) could be
+// registered but never receive a copy. AddDestination must refuse it before
+// anything is registered, and leave no marker behind.
+func TestAddDestinationRejectsFilesystemWithoutHardLinks(t *testing.T) {
+	privateGenerations(t)
+	v, err := Create(filepath.Join(t.TempDir(), "vault.age"), testPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(t.TempDir(), "fat-drive")
+	if err := os.Mkdir(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old := linkFile
+	linkFile = func(string, string) error { return errors.New("synthetic: hard links are not supported") }
+	t.Cleanup(func() { linkFile = old })
+
+	if _, err := v.AddDestination(root); err == nil {
+		t.Fatal("a destination without hard link support was registered")
+	}
+	if len(v.BackupDestinations()) != 0 {
+		t.Fatal("the rejected destination remained in the vault")
+	}
+	col := filepath.Join(root, destinationSubdir, collectionName(v.doc.VaultID))
+	if _, err := os.Stat(filepath.Join(col, markerFileName)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a marker was written at the rejected destination: %v", err)
+	}
+	entries, err := os.ReadDir(col)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("probe files were left at the destination: %d", len(entries))
+	}
+}
+
+// A file with the right name at the destination is not proof of a copy. When
+// the copy is damaged, the local generation must not be pruned.
+func TestPruneKeepsGenerationWhoseDestinationCopyIsDamaged(t *testing.T) {
+	v, _, d := newVaultWithDestination(t)
+	saveValue(t, v, "one")
+	saveValue(t, v, "two")
+	if r := v.Push(time.Time{}); r[0].Err != nil || r[0].Pending != 0 {
+		t.Fatalf("push = %+v", r)
+	}
+	dir, _ := v.GenerationsDir()
+	local, err := (&generationStore{dir: dir}).list()
+	if err != nil {
+		t.Fatal(err)
+	}
+	live := v.SnapshotHash()
+	var damaged, intact string
+	for _, f := range local {
+		if !f.committed || f.hash == live {
+			continue
+		}
+		if damaged == "" {
+			damaged = f.hash
+		} else if intact == "" {
+			intact = f.hash
+		}
+	}
+	if damaged == "" || intact == "" {
+		t.Fatalf("not enough old generations: %d", len(local))
+	}
+	col := v.destinationCollection(d)
+	if err := os.WriteFile(filepath.Join(col, damaged+generationExt), []byte("damaged copy"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	withRetention(t, 1, 0, 512<<20)
+	ageGenerations(t, dir, time.Hour)
+	saveValue(t, v, "three")
+
+	if _, err := os.Stat(filepath.Join(dir, damaged+generationExt)); err != nil {
+		t.Fatalf("a generation whose destination copy is damaged was pruned: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, intact+generationExt)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a generation with an intact copy was not pruned: %v", err)
+	}
+}
+
 func TestDestinationRulesAndExport(t *testing.T) {
 	v, _, d := newVaultWithDestination(t)
 	if _, err := v.AddDestination(d.Path); err == nil {

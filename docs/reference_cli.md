@@ -217,6 +217,8 @@ statusはvaultを開かず、vault fileやbackupを変更しない。
   `kinko-backup/<不明瞭な名前>/` と目印ファイルを作り、ディスクの識別（Windows は volume serial、Linux / macOS は
   device ID）を記録してから、確定済みの世代をすべて写す。登録は暗号化された保管庫の中に保存するので、
   この操作でも世代が増える。保管庫と同じディスクなら PC 外に数えず、識別できなければ「確認できない」と表示する。
+  写しは hard link で公開するため、登録の前に保存先で hard link を試し、作れない filesystem（FAT / exFAT など）は
+  目印を書かずに失敗する（登録しない）。
 - `backup remove <場所> [--yes]`: 未転送の件数を示し、TTY の確認または `--yes` の後に登録だけを外す。
   保存先の写しは消さない。
 - `backup push`: 保存先ごとに、無い確定済みの世代を写す。写しは同じ名前の新規ファイルとして、temp の sync・close の
@@ -231,6 +233,8 @@ statusはvaultを開かず、vault fileやbackupを変更しない。
 `add` と `rm` の保存が成功した後、保存先があれば 1 回だけ自動で写す（最大 2 秒。`get`・`list`・`run` では写さない）。
 間に合わない・接続されていない場合も変更は成功のままで、標準エラーに未転送の件数を出す。保存先に写っていない世代は、
 手元の保持の整理で消さない（保存先が接続されていない間は手元の世代が増え続け、上限に達すると変更を止める）。
+整理で消す候補になった世代は、保存先の写しを読み戻して hash を照合し、合わない写し（壊れた・別の内容・リンク）しか
+無ければ手元に残す。
 
 ### `kinko --master-password <command> ...`
 
@@ -398,7 +402,7 @@ kinko_password=value
 
 [合成データの一連操作](../examples/README.md) は、名前だけの template と値を表示しない子 command を含む。
 
-FAT / exFAT など hard link 非対応 FS での新規作成・export は非対応であり、安全に失敗する。
+FAT / exFAT など hard link 非対応 FS での新規作成・export・`backup add` の保存先は非対応であり、安全に失敗する。
 未検証の FS を対応済みとは扱わない。
 
 Windows の Hello 本人確認後に credential 読出しが失敗した場合は、未登録・削除済み・一時的な

@@ -221,6 +221,8 @@ kinko backup restore <hash> restored.age   # その時点の保管庫を新し�
 手元の世代は同じ PC の中にあるので、PC の故障や紛失には備えられません。USB メモリや別の PC の共有フォルダなど、
 PC の外の場所を登録すると、以後 `add`・`rm` のたびにそこへ自動で写します（最大 2 秒待ち、間に合わなければ
 次の機会に写します）。写すのは追記だけで、保存先のファイルを消したり上書きしたりしません。
+保存先は hard link に対応した filesystem（NTFS・ext4・APFS など）が必要です。市販の USB メモリに多い
+FAT32 / exFAT は登録の時点で断るので、使う前に NTFS などで初期化してください。
 
 ```sh
 kinko backup add E:\              # 保存先を登録して、今ある世代を写す
@@ -247,7 +249,7 @@ PC を失ったときは、新しい PC で保存先の `kinko-backup` の中の
 ID が無い場合は source を一度保存して ID を付け、backup に同じ ID を引き継ぎます。
 その後の export が失敗しても、source への ID 付与は残り得ます。
 新規作成と export は `os.Link` による hard link を使うため、対応するローカル filesystem が必要です。
-FAT / exFAT など hard link 非対応 FS では新規作成・export は非対応で、安全に失敗します。
+FAT / exFAT など hard link 非対応 FS では新規作成・export・`backup add` の保存先は非対応で、安全に失敗します。
 手元の NTFS では合成 Create / Export を確認しましたが、未検証 FS を対応済みとは扱いません。
 network/sync filesystem、hard-link 別名、第三者による directory/lock 変更への排他保証はありません。
 暗号文 file の sync は行いますが directory metadata の fsync はなく、完全な電源断耐性は保証しません。

@@ -24,6 +24,10 @@ const (
 	verifiedFileName  = ".kinko-verified"
 )
 
+// linkFile creates a hard link. Tests replace it to simulate a filesystem
+// without hard links.
+var linkFile = os.Link
+
 var (
 	// ErrDestinationOffline means the destination root is not reachable now
 	// (for example, the USB drive is not connected). Nothing was copied.
@@ -153,6 +157,9 @@ func (v *Vault) AddDestination(path string) (Destination, error) {
 	}
 	if !v.plainCollection(d) {
 		return Destination{}, errors.New("kinko: 保存先の kinko-backup フォルダがリンクになっているため使いません")
+	}
+	if err := probeHardLink(col); err != nil {
+		return Destination{}, err
 	}
 	marker, err := readMarker(col)
 	if errors.Is(err, os.ErrNotExist) {
@@ -304,18 +311,65 @@ func (v *Vault) unsentKeeper() func(string) bool {
 	if len(dests) == 0 {
 		return nil
 	}
+	local, err := v.localStore()
+	if err != nil {
+		return func(string) bool { return true }
+	}
 	return func(hash string) bool {
+		localInfo, err := os.Stat(local.path(hash))
+		if err != nil {
+			return true
+		}
 		for _, d := range dests {
 			col, err := v.checkDestination(d)
 			if err != nil {
 				return true
 			}
-			if _, err := os.Stat(filepath.Join(col, hash+generationExt)); err != nil {
+			if !remoteCopyMatches(col, hash, localInfo.Size()) {
 				return true
 			}
 		}
 		return false
 	}
+}
+
+// remoteCopyMatches reports whether the destination holds a real copy of the
+// generation: a regular file (not a link or directory) of the same size whose
+// content hashes to its name. A damaged or planted file is not a copy, so the
+// local generation stays protected. prune calls this only for generations that
+// are about to be removed, so normally few files are read back.
+func remoteCopyMatches(col, hash string, size int64) bool {
+	path := filepath.Join(col, hash+generationExt)
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() != size {
+		return false
+	}
+	data, err := os.ReadFile(path)
+	return err == nil && int64(len(data)) == size && hashHex(data) == hash
+}
+
+// probeHardLink confirms that the destination's filesystem supports hard
+// links. Copies are published with a hard link so that an existing file is
+// never overwritten; without it (FAT / exFAT) every push would fail after the
+// destination had been registered.
+func probeHardLink(col string) error {
+	tmp, err := os.CreateTemp(col, ".kinko-link-probe-*.tmp")
+	if err != nil {
+		return fmt.Errorf("kinko: 保存先に書き込めません: %w", err)
+	}
+	name := tmp.Name()
+	linked := name + ".link"
+	defer func() {
+		_ = os.Remove(linked)
+		_ = os.Remove(name)
+	}()
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("kinko: 保存先に書き込めません: %w", err)
+	}
+	if err := linkFile(name, linked); err != nil {
+		return fmt.Errorf("kinko: この保存先の filesystem は hard link に対応していないため使えません（FAT / exFAT など。NTFS・ext4・APFS などの場所を使ってください）: %w", err)
+	}
+	return nil
 }
 
 // Push copies committed generations that each destination lacks. It only adds
