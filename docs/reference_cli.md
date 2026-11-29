@@ -334,6 +334,10 @@ COMBINED=prefix-${kinko:example-service/id}-suffix
 - secret の空文字と、存在しない secret は区別する
 - 存在しない参照が 1 つでもあれば、空値で起動せず全体を失敗させる
 
+参照できる名前と設定できる key 名は制限しない（`KINKO_PASSWORD` を除く）。テンプレートは子へ渡す秘密と、
+`LD_PRELOAD`・`NODE_OPTIONS` のように子が読み込むコードを変える変数を決められるので、テンプレートの書き手も
+信頼境界に入る。自分か信頼できる人が書いたテンプレートだけを使う。
+
 ### dotenv や shell との違い
 
 テンプレートは完全な dotenv parser や shell parser ではない。
