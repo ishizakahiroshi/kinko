@@ -67,6 +67,8 @@ docs/local/
 scripts/local/
 # 監査証跡（ai-audit-prompts の report）。public リポのため追跡しない。
 /docs/ai-audit-prompts/
+# 外の AI への依頼書・進捗・レビュー記録。public リポのため追跡しない（非公開の側で持つ）。
+/docs/bot/
 # === 認証情報・secrets・鍵（public へ絶対に出さない） ===
 *.pem
 *.key
