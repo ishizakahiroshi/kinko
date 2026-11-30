@@ -121,9 +121,13 @@ TTY command
 OS credentialにはvault pathそのものではなく、正規化絶対pathをhashしたroute keyを使う。
 credential payloadの`vault_id`と暗号化JSON内のIDを照合するため、同じpathへ別vaultを置いた
 場合の取り違えを黙ってpassword promptへ流さない。WindowsはRtlGetVersionでbuild 22000以上かを先に
-確認し、旧buildではHello interopとCredential Managerを呼ばない。対応buildではCheckAvailabilityAsyncで利用可能性と
+確認し、旧buildではHello interopとCredential Managerを呼ばない。Credential Managerには
+route ごとに 2 件を保存する。master passwordとvault_idを入れたcredential（`kinko/unlock/v1/<route key>`）と、
+値を持たない登録の目印（`kinko/unlock-registered/v1/<route key>`）である。Credential Managerは読むと値ごと
+返すため、本人確認の前に見るのは目印だけにする。目印が無ければHelloを出さずに`not-configured`として
+master passwordへfallbackし、目印があればCheckAvailabilityAsyncで利用可能性と
 active application HWNDを確認し、UserConsentVerifierの成功後に
-Credential Managerを読む`application-gated`、macOSはKeychain access controlに任せる
+master passwordの入ったcredentialを読む`application-gated`、macOSはKeychain access controlに任せる
 `credential-bound`、Linux Secret Serviceはlogin keyringの状態を保証しないため
 `session-protected`と表示する。
 

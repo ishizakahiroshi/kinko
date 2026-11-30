@@ -176,6 +176,9 @@ retry exhaustion、timeout、DeviceBusy、request開始後のasync failure、sta
 停止します。provider呼び出しには既定10秒のdeadlineを適用し、`unlock status`と`unlock setup --dry-run`
 は`availability`（Windows Helloの未設定・deviceなし・policy・busyを含む）も表示します。保存せずに
 状態だけを確認します。Windowsは実ビルド22000未満では未対応としてHello interopとCredential Managerを呼びません。
+Windowsは登録のときに、値を持たない目印をもう1件保存します。解除のときは本人確認の前にこの目印だけを見て、
+無ければHelloを出さずにmaster passwordへ進みます。master passwordの入ったcredentialは本人確認の後にだけ読みます。
+目印より前の版で登録した場合は、`kinko unlock setup`をもう一度実行すると目印が足されます。
 実保存はTTYと明示確認が必要で、既存credentialの更新には`--replace`を指定します。
 
 format 1の任意metadataとして`vault_id`を使う方式は2026-08-13に承認済みです。旧writerが未知fieldを

@@ -181,6 +181,11 @@ master passwordでsource vaultを開き、この端末のOS providerへcredentia
   Hello interopとCredential Managerを呼ばない。対応buildでは`CheckAvailabilityAsync`でHello/PINの
   利用可否を確認してCredential Managerへ保存する。実際のunlockでHello本人確認を行う。`DeviceNotPresent`、
   `NotConfiguredForUser`、`DisabledByPolicy`、`DeviceBusy`、active application HWND不在では保存しない。
+  Windowsはmaster passwordの入ったcredentialを先に、値を持たない登録の目印を最後に保存する。目印の保存に
+  失敗した場合はerrorを返し、unlockは未登録として扱う（Helloを出さずmaster passwordへ）。setupを
+  もう一度実行すると目印を足す。目印より前の版で登録したcredentialが同じvault・同じpasswordなら、
+  `--replace`なしのsetupは既存credentialをそのまま残して目印だけを足す。違うvault・passwordのcredentialが
+  あれば`already-configured`で止まり、更新には`--replace`を指定する。
   macOSはKeychain user presence、Linuxは
   desktop Secret Serviceを使う。未対応OS、headless、provider UI表示前の利用不能は保存せず失敗する
 
@@ -198,7 +203,8 @@ configured: <true|false>
 available: <true|false>
 ```
 
-statusはvaultを開かず、vault fileやbackupを変更しない。
+statusはvaultを開かず、vault fileやbackupを変更しない。Windowsの`configured`は登録の目印の有無で、
+unlockが本人確認へ進むかと同じ判定である。statusはmaster passwordの入ったcredentialを読まない。
 
 ### `kinko unlock disable [--dry-run] [--yes]`
 
@@ -208,6 +214,8 @@ statusはvaultを開かず、vault fileやbackupを変更しない。
 - 実削除はTTYの確認、または明示的な`--yes`が必要
 - vault、backup、format、master passwordは変更しない
 - credentialが未設定またはproviderが未対応なら安全なerrorを返し、passwordを表示しない
+- Windowsは登録の目印を先に、master passwordの入ったcredentialを後に削除する。片方だけ残っていた場合も
+  残りを削除して成功する。目印を削除できなかった場合は、credentialも残してerrorを返す
 
 ### `kinko backup <サブコマンド>`
 
@@ -423,8 +431,10 @@ kinko_password=value
 FAT / exFAT など hard link 非対応 FS での新規作成・export・`backup add` の保存先は非対応であり、安全に失敗する。
 未検証の FS を対応済みとは扱わない。
 
-Windows の Hello 本人確認後に credential 読出しが失敗した場合は、未登録・削除済み・一時的な
-store failure を含め `credential-read-failed` で停止する。その invocation では password へ戻らない。
-明示的に `--master-password` を指定した別 invocation で再実行できる。未登録確認のために本人確認前へ
-credential read を移していない。Linux Secret Service の prompt不要 sentinel `/` は成功として扱い、
+Windows は Hello の本人確認の前に、値を持たない登録の目印だけを Credential Manager から読む。目印が無ければ
+Hello を出さず `not-configured` として master password へ fallback する。master password の入った credential は
+本人確認の後にだけ読む。目印があり、本人確認後に credential 読出しが失敗した場合は、その間に削除された場合・
+一時的な store failure を含め `credential-read-failed` で停止する。その invocation では password へ戻らない。
+明示的に `--master-password` を指定した別 invocation で再実行できる。目印だけが残っている場合は
+`kinko unlock disable` の後に setup をやり直す。Linux Secret Service の prompt不要 sentinel `/` は成功として扱い、
 実際の prompt object は起動せず停止する。これらの合成 test は native acceptance の証明ではない。
