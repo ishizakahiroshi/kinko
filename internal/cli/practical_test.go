@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -281,6 +282,7 @@ func TestPracticalCLIHelper(t *testing.T) {
 	case "rm":
 		err = RemoveWithOptions(args[1:], options)
 	case "run":
+		options.ReplaceProcess = true
 		err = RunWithOptions(args[1:], options)
 	case "export":
 		err = ExportWithOptions(args[1:], options)
@@ -301,6 +303,35 @@ func TestPracticalCLIHelper(t *testing.T) {
 			os.Exit(42)
 		case <-time.After(10 * time.Second):
 			os.Exit(73)
+		}
+	case "write-pid":
+		// A synthetic child that records its own process ID.
+		if err := os.WriteFile(args[1], []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
+			os.Exit(72)
+		}
+		os.Exit(0)
+	case "count-signal":
+		// A synthetic child that ends with 40 + the number of stop signals it
+		// received: it waits for the first one, then counts for a short while.
+		stop := make(chan os.Signal, 8)
+		signal.Notify(stop, helperStopSignals()...)
+		if err := os.WriteFile(args[1], nil, 0o600); err != nil {
+			os.Exit(72)
+		}
+		select {
+		case <-stop:
+		case <-time.After(10 * time.Second):
+			os.Exit(73)
+		}
+		received := 1
+		window := time.After(500 * time.Millisecond)
+		for {
+			select {
+			case <-stop:
+				received++
+			case <-window:
+				os.Exit(40 + received)
+			}
 		}
 	case "child":
 		for _, entry := range os.Environ() {

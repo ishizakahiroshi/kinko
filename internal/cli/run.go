@@ -86,28 +86,35 @@ done:
 		return err
 	}
 
+	childEnv := childEnvironment(os.Environ(), env)
+
+	// A stop signal (Ctrl+C, SIGTERM) must not end kinko before the child: the
+	// child would keep running without its parent and the exit code contract
+	// would be lost. On Unix the CLI therefore becomes the child (same process
+	// ID); signals then reach the child directly and exactly once.
+	if options.ReplaceProcess {
+		if replaced, err := replaceWithChild(rest, childEnv); replaced {
+			return err
+		}
+	}
+
 	cmd := exec.Command(rest[0], rest[1:]...)
-	cmd.Env = childEnvironment(os.Environ(), env)
+	cmd.Env = childEnv
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 
-	// From here kinko only waits for the child. A stop signal (Ctrl+C, SIGTERM)
-	// must not end kinko first: the child would keep running without its parent
-	// and the exit code contract would be lost. Registered after the vault is
-	// opened so Ctrl+C still cancels the password prompt.
-	signals := make(chan os.Signal, 4)
-	signal.Notify(signals, runSignals...)
-	defer signal.Stop(signals)
-
-	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("kinko: コマンドを実行できません: %w", err)
+	// Where kinko cannot become the child (Windows), it holds the console stop
+	// events and waits for the child, which receives the same events itself.
+	// Registered after the vault is opened so Ctrl+C still cancels the password
+	// prompt. Notify with no signals would catch every signal, hence the check.
+	if len(runSignals) > 0 {
+		signals := make(chan os.Signal, 1)
+		signal.Notify(signals, runSignals...)
+		defer signal.Stop(signals)
 	}
-	done := make(chan struct{})
-	go relayRunSignals(signals, cmd.Process, done)
-	err = cmd.Wait()
-	close(done)
-	if err != nil {
+
+	if err := cmd.Run(); err != nil {
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {
 			// 子プロセスの終了コードをそのまま返す。ラップすると
@@ -121,19 +128,24 @@ done:
 	return nil
 }
 
-// relayRunSignals holds the stop signals kinko receives while the child runs
-// and forwards the ones that only kinko received (see forwardRunSignal).
-func relayRunSignals(signals <-chan os.Signal, child *os.Process, done <-chan struct{}) {
-	for {
-		select {
-		case <-done:
-			return
-		case sig := <-signals:
-			if forwardRunSignal(sig) {
-				_ = child.Signal(sig)
-			}
+// lastValueEnvironment keeps only the last entry for each name, as os/exec does
+// before starting a process. execve takes the list as is and C getenv returns
+// the first match, so without this a parent variable would win over the
+// template value of the same name when kinko replaces itself with the child.
+func lastValueEnvironment(env []string) []string {
+	last := make(map[string]int, len(env))
+	for i, entry := range env {
+		name, _, _ := strings.Cut(entry, "=")
+		last[name] = i
+	}
+	out := make([]string, 0, len(last))
+	for i, entry := range env {
+		name, _, _ := strings.Cut(entry, "=")
+		if last[name] == i {
+			out = append(out, entry)
 		}
 	}
+	return out
 }
 
 // loadEnv はenvFileを読み、${kinko:...}参照を実値へ展開したKEY=VALUE一覧を返す。

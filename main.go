@@ -88,6 +88,7 @@ func run() error {
 	case "rm", "remove", "delete":
 		return cli.RemoveWithOptions(args, options)
 	case "run":
+		options.ReplaceProcess = true
 		return cli.RunWithOptions(args, options)
 	case "export":
 		return cli.ExportWithOptions(args, options)

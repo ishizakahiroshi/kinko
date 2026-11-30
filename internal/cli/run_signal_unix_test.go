@@ -5,6 +5,9 @@ package cli
 import (
 	"os"
 	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 )
@@ -14,10 +17,51 @@ func helperStopSignals() []os.Signal { return []os.Signal{syscall.SIGTERM} }
 func prepareStopTarget(*exec.Cmd) {}
 
 // sendStop signals kinko only, as a process manager does with `kill <pid>`.
-// The child can see the signal only if kinko forwards it.
 func sendStop(t *testing.T, p *os.Process) {
 	t.Helper()
 	if err := p.Signal(syscall.SIGTERM); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// On Unix kinko run becomes the child (same process ID), so nothing is left
+// between the caller and the child.
+func TestRunReplacesKinkoWithChild(t *testing.T) {
+	dir := t.TempDir()
+	pidFile := filepath.Join(dir, "child-pid")
+	cmd := kinkoRunCommand(t, dir, "write-pid", pidFile)
+	startKinkoRun(t, cmd)
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("kinko run: %v", err)
+	}
+	raw, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	childPID, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if childPID != cmd.Process.Pid {
+		t.Fatalf("child pid = %d, kinko pid = %d, want the child to replace kinko", childPID, cmd.Process.Pid)
+	}
+}
+
+// A stop signal sent to the whole process group (terminal close, `kill --
+// -PGID`, a service manager stopping the group) must reach the child once,
+// not once directly and once more through kinko.
+func TestRunGroupStopSignalReachesChildOnce(t *testing.T) {
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "child-ready")
+	cmd := kinkoRunCommand(t, dir, "count-signal", marker)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	startKinkoRun(t, cmd)
+	waitForMarker(t, marker)
+	if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	err := cmd.Wait()
+	if code := cmd.ProcessState.ExitCode(); code != 41 {
+		t.Fatalf("kinko run exit = %d (%v), want 41 (the child received the signal exactly once)", code, err)
 	}
 }

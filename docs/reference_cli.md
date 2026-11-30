@@ -120,10 +120,11 @@ kinko run --env-file=.env.tmpl -- your-command --flag
 - separator を省略する場合、最初の option ではない引数を command として扱う
 - 標準入力、標準出力、標準エラーを子プロセスへ接続する
 - 子が非 0 で終了した場合、その exit code で `kinko` も終了する
-- 子の起動後に `kinko` が停止の signal を受けても、子より先には終わらず、子の終了を待ってその exit code で終わる。
-  Unix では SIGINT は転送しない（端末の Ctrl+C は子へも直接届くため）。`kinko` だけに送られた SIGTERM / SIGHUP は
-  子へ転送する。Windows では Ctrl+C / Ctrl+Break と console の close 等を受けても終わらず、転送もしない
-  （子は同じ console から自分で受け取る）。password の入力中は従来どおり Ctrl+C で中止できる
+- 子の起動後に停止の signal が来ても、`kinko` が子より先に終わることはない。Unix では `kinko` の process が
+  子の command に置き換わる（execve。process ID は同じ）。`kinko` の pid や process group へ送られた signal は
+  子へ 1 回だけ直接届き、子の終了状態（signal による終了を含む）がそのまま呼び出し元に見える。Windows では
+  Ctrl+C / Ctrl+Break と console の close 等を受けても終わらずに子の終了を待ち、転送もしない（子は同じ console
+  から自分で受け取る）。password の入力中は従来どおり Ctrl+C で中止できる
 - command を起動できない場合は通常の `kinko` error として終了する
 - 有効な行（空行・comment を除く）に kinko 参照が 1 件もなければ、保管庫を開かず
   password も求めない。comment 行だけにある参照は数えない

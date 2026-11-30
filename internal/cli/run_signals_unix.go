@@ -3,19 +3,26 @@
 package cli
 
 import (
+	"fmt"
 	"os"
+	"os/exec"
 	"syscall"
 )
 
-// runSignals are the signals that would otherwise end kinko run before its
-// child. kinko keeps running and waits for the child instead.
-var runSignals = []os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGHUP}
+// runSignals is empty on Unix: kinko run replaces itself with the child (see
+// replaceWithChild), so there is no kinko process left to receive a signal.
+var runSignals []os.Signal
 
-// forwardRunSignal reports whether kinko passes the signal on to the child.
-// SIGINT is not forwarded: Ctrl+C in a terminal already reaches the child
-// (same process group), and forwarding would deliver it twice. SIGTERM and
-// SIGHUP sent to kinko alone (a process manager, `kill <pid>`) are forwarded so
-// the child does not keep running without its parent.
-func forwardRunSignal(sig os.Signal) bool {
-	return sig == syscall.SIGTERM || sig == syscall.SIGHUP
+// replaceWithChild replaces the kinko process with the command through execve.
+// The child keeps kinko's process ID, so a signal sent to kinko or to its
+// process group reaches the child exactly once, and the child's exit status
+// (including death by a signal) is what the caller sees. It returns only when
+// the command cannot be started.
+func replaceWithChild(argv, env []string) (bool, error) {
+	path, err := exec.LookPath(argv[0])
+	if err != nil {
+		return true, fmt.Errorf("kinko: コマンドを実行できません: %w", err)
+	}
+	err = syscall.Exec(path, argv, lastValueEnvironment(env))
+	return true, fmt.Errorf("kinko: コマンドを実行できません: %w", err)
 }

@@ -24,6 +24,9 @@ type CommandOptions struct {
 	Provider unlockservice.Provider
 	// ProviderTimeoutはprovider呼び出しのdeadline。0なら共通既定値を使う。
 	ProviderTimeout time.Duration
+	// ReplaceProcessはrunの子でkinkoのprocessを置き換える（Unixのexecve。mainが設定する）。
+	// in-processのtestは自分のprocessを置き換えないよう指定しない。Windowsでは効果がない。
+	ReplaceProcess bool
 }
 
 func (options CommandOptions) provider() unlockservice.Provider {
