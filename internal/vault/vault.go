@@ -135,16 +135,27 @@ func Open(path, password string) (*Vault, error) {
 		return nil, fmt.Errorf("kinko: 保管庫を読めません: %w", err)
 	}
 
+	doc, err := decryptDocument(raw, password)
+	if err != nil {
+		return nil, err
+	}
+	return &Vault{path: canonical, doc: doc, snapshot: sha256.Sum256(raw), loaded: true}, nil
+}
+
+// decryptDocument decrypts and validates vault ciphertext that is already in
+// memory. Open uses it for the vault file; backup verify and restore use it for
+// bytes whose hash they have already checked, so the file is not read twice.
+func decryptDocument(raw []byte, password string) (document, error) {
 	identity, err := age.NewScryptIdentity(password)
 	if err != nil {
-		return nil, fmt.Errorf("kinko: 鍵を組み立てられません: %w", err)
+		return document{}, fmt.Errorf("kinko: 鍵を組み立てられません: %w", err)
 	}
 
 	plain, err := age.Decrypt(bytes.NewReader(raw), identity)
 	if err != nil {
 		// age は「パスワード違い」と「ファイル破損」を区別しない。
 		// 利用者にとって最初に確かめるのはパスワードなので、そちらを前に出す。
-		return nil, ErrWrongPassword
+		return document{}, ErrWrongPassword
 	}
 
 	// A second Decode must reach authenticated EOF, including whitespace across
@@ -152,25 +163,24 @@ func Open(path, password string) (*Vault, error) {
 	decoder := json.NewDecoder(plain)
 	var doc document
 	if err := decoder.Decode(&doc); err != nil {
-		return nil, errors.New("kinko: 保管庫の中身を解釈できません")
+		return document{}, errors.New("kinko: 保管庫の中身を解釈できません")
 	}
 	var trailing json.RawMessage
 	if err := decoder.Decode(&trailing); err != io.EOF {
-		return nil, errors.New("kinko: 保管庫の終端を検証できません")
+		return document{}, errors.New("kinko: 保管庫の終端を検証できません")
 	}
 	if doc.Version > FormatVersion {
-		return nil, fmt.Errorf(
+		return document{}, fmt.Errorf(
 			"kinko: この保管庫は新しい形式です（形式 %d・このコマンドは %d まで）。kinko を更新してください",
 			doc.Version, FormatVersion)
 	}
 	if doc.Version != FormatVersion || doc.Secrets == nil {
-		return nil, errors.New("kinko: 保管庫の形式が不正です")
+		return document{}, errors.New("kinko: 保管庫の形式が不正です")
 	}
 	if doc.VaultID != "" && !validVaultID(doc.VaultID) {
-		return nil, errors.New("kinko: 保管庫の識別子が不正です")
+		return document{}, errors.New("kinko: 保管庫の識別子が不正です")
 	}
-
-	return &Vault{path: canonical, doc: doc, snapshot: sha256.Sum256(raw), loaded: true}, nil
+	return doc, nil
 }
 
 func missingVaultError(path string) error {

@@ -220,6 +220,12 @@ link でもよい）。`verify` の記録 `.kinko-verified` は、既存のパ�
 `status` で読むときも、通常 file であること・128 byte 以内であること・hash 先頭（小文字 hex 12 文字）と
 RFC 3339 の時刻の形であることを確かめ、合わなければ中身を表示せず `invalid` とする（端末の制御文字を流さない）。
 記録は保存先に平文で置くため、保存先へ書ける人による確認時刻の偽装までは防がない。
+保存先の file（目印・確認記録・写し）を読むときは、どれも同じ読み方をする。Lstat で通常 file かと大きさを確かめ、
+1 回だけ開き（Unix では最後の名前のリンクを辿らず、FIFO で書き手を待たない）、開いた handle でも通常 file で
+同じ file かを確かめ、上限（目印は 64 byte、確認記録は 128 byte、写しは手元の大きさか世代の容量）までしか読まない。
+合わない目印は登録したものと違う保存先として扱う。これで、保存先へ書ける人が目印を FIFO や大きな file に
+置き換えても、`status` や保存のたびの整理が止まったり、メモリを使い切ったりしない。`verify` と `restore` は、
+hash を確かめた bytes をそのまま復号し、同じ path を開き直さない。
 
 `add` / `rm` の後の自動転送は別 goroutine で行い、2 秒で待つのをやめる。待つのをやめた後に process が終わると、
 保存先に `.gen-*.tmp` が残ることがある（暗号文だけが入る）。`verify` は写しの hash を全件照合し、1 件を同じ password で
@@ -356,6 +362,7 @@ credentialとして停止する。provider credentialを得た後でも、保管
 | 保存先の確認・非上書きの復元 | `TestVerifyDestinationOpensTheLiveCopyAndDetectsDamage`, `TestRestoreWritesANewFileAndLeavesTheVault` |
 | 保存先に置かれたリンクを辿らない | `TestVerifyDoesNotWriteThroughAPlantedLink`, `TestLinkedBackupFolderIsNotUsed` |
 | hard link 非対応の保存先を登録しない・壊れた写しの世代を整理しない | `TestAddDestinationRejectsFilesystemWithoutHardLinks`, `TestPruneKeepsGenerationWhoseDestinationCopyIsDamaged` |
+| 保存先の file は通常 file として上限まで読み、リンク・FIFO・大きな目印で止まらない | `TestDestinationMarkerIsReadOnlyAsASmallPlainFile`, `TestVerifyDestinationTreatsALinkedCopyAsDamaged`, `TestRestoreRefusesALinkedGeneration`, `TestDestinationReadsDoNotWaitOnASwappedInFIFO`, `TestDestinationStatesDoNotWaitOnAFIFOMarker`（後ろ 2 つは Linux / macOS） |
 | 書き込みと転送の同時実行・時計の巻き戻り | `TestPushWhileWritingKeepsDestinationConsistent`, `TestClockRollbackDoesNotLoseGenerations` |
 | 製品の scrypt の強さ（test だけ下げる） | `TestProductionSaveKeepsDefaultScryptWorkFactor` |
 | backup command の一連操作と出力に値が出ない | `TestBackupCommandsEndToEnd`, `TestBackupOutputHasNoSecretValues` |

@@ -224,8 +224,15 @@ func (v *Vault) FindDestination(path string) (Destination, error) {
 	return Destination{}, errors.New("kinko: その保存先は登録されていません")
 }
 
+// maxMarkerFile bounds the destination marker: 32 hex characters and a newline
+// as written by writeMarker, with room for a CRLF or trailing spaces.
+const maxMarkerFile = 64
+
 func readMarker(col string) (string, error) {
-	raw, err := os.ReadFile(filepath.Join(col, markerFileName))
+	raw, err := readPlainFile(filepath.Join(col, markerFileName), maxMarkerFile)
+	if errors.Is(err, errNotPlainFile) {
+		return "", ErrDestinationMismatch
+	}
 	if err != nil {
 		return "", err
 	}
@@ -342,27 +349,59 @@ func (v *Vault) unsentKeeper() func(string) bool {
 // local generation stays protected. prune calls this only for generations that
 // are about to be removed, so normally few files are read back.
 func remoteCopyMatches(col, hash string, size int64) bool {
-	path := filepath.Join(col, hash+generationExt)
-	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() || info.Size() != size {
-		return false
-	}
-	f, err := openForReadNoWait(path)
-	if err != nil {
-		return false
-	}
-	defer f.Close()
-	opened, err := f.Stat()
-	if err != nil || !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
-		return false
-	}
-	data, err := io.ReadAll(io.LimitReader(f, size+1))
+	data, err := readPlainFile(filepath.Join(col, hash+generationExt), size)
 	return err == nil && int64(len(data)) == size && hashHex(data) == hash
 }
 
-// openForReadNoWait opens path for reading without waiting on a FIFO that was
-// put in place after the caller's Lstat. Callers still check the opened file
-// with Stat before reading it.
+// errNotPlainFile means a file kinko reads at a destination is not a regular
+// file (a link, FIFO, device or directory) or is larger than expected.
+var errNotPlainFile = errors.New("kinko: 保存先のファイルが通常のファイルでないか、想定より大きいため読みません")
+
+// lstatPlainFile is os.Lstat. Tests replace it to simulate a file that is
+// swapped for another kind of file right after the Lstat.
+var lstatPlainFile = os.Lstat
+
+// readPlainFile reads a file that kinko keeps at a destination (the marker,
+// the verification record, the copies). A destination may be writable by
+// others, so the file is read only when it is a regular file of at most max
+// bytes: it is checked with Lstat, opened once without following a final link
+// and without waiting on a FIFO, checked again on the opened handle, and read
+// through a limit. A missing file returns an error that matches
+// os.ErrNotExist; any other kind of file returns errNotPlainFile.
+func readPlainFile(path string, max int64) ([]byte, error) {
+	before, err := lstatPlainFile(path)
+	if err != nil {
+		return nil, err
+	}
+	if !before.Mode().IsRegular() || before.Size() > max {
+		return nil, errNotPlainFile
+	}
+	f, err := openForReadNoWait(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+		return nil, errNotPlainFile
+	}
+	defer f.Close()
+	after, err := f.Stat()
+	if err != nil || !after.Mode().IsRegular() || !os.SameFile(before, after) {
+		return nil, errNotPlainFile
+	}
+	data, err := io.ReadAll(io.LimitReader(f, max+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > max {
+		return nil, errNotPlainFile
+	}
+	return data, nil
+}
+
+// openForReadNoWait opens path for reading without following a link at the
+// final name and without waiting on a FIFO that was put in place after the
+// caller's Lstat (on Unix). Callers still check the opened file with Stat
+// before reading it.
 func openForReadNoWait(path string) (*os.File, error) {
 	return os.OpenFile(path, os.O_RDONLY|openNoWaitFlag, 0)
 }
@@ -530,25 +569,11 @@ const maxVerifiedRecord = 128
 // oversized file or content that is not a lowercase 12-character hex prefix
 // and an RFC 3339 time is reported as invalid and never shown.
 func readVerifiedRecord(col string) (prefix, at string, invalid bool) {
-	path := filepath.Join(col, verifiedFileName)
-	before, err := os.Lstat(path)
+	raw, err := readPlainFile(filepath.Join(col, verifiedFileName), maxVerifiedRecord)
 	if errors.Is(err, os.ErrNotExist) {
 		return "", "", false
 	}
-	if err != nil || !before.Mode().IsRegular() {
-		return "", "", true
-	}
-	f, err := openForReadNoWait(path)
 	if err != nil {
-		return "", "", true
-	}
-	defer f.Close()
-	after, err := f.Stat()
-	if err != nil || !after.Mode().IsRegular() || !os.SameFile(before, after) {
-		return "", "", true
-	}
-	raw, err := io.ReadAll(io.LimitReader(f, maxVerifiedRecord+1))
-	if err != nil || len(raw) > maxVerifiedRecord {
 		return "", "", true
 	}
 	fields := strings.Fields(string(raw))
@@ -599,6 +624,7 @@ func (v *Vault) VerifyDestination(d Destination, password string) (VerifyResult,
 	}
 	live := v.SnapshotHash()
 	var newest string
+	var newestData []byte
 	var newestTime time.Time
 	for _, e := range entries {
 		name := e.Name()
@@ -606,30 +632,34 @@ func (v *Vault) VerifyDestination(d Destination, password string) (VerifyResult,
 			continue
 		}
 		hash := strings.TrimSuffix(name, generationExt)
-		data, err := os.ReadFile(filepath.Join(col, name))
+		// No generation can be larger than the generation capacity, so a larger
+		// file is not a copy and is never read in full.
+		data, err := readPlainFile(filepath.Join(col, name), generationCapacity)
 		result.Files++
 		if err != nil || hashHex(data) != hash {
 			result.Damaged++
 			continue
 		}
 		if hash == live {
-			newest, newestTime = hash, time.Now().Add(24*time.Hour)
+			newest, newestData, newestTime = hash, data, time.Now().Add(24*time.Hour)
 			continue
 		}
 		if info, err := e.Info(); err == nil && info.ModTime().After(newestTime) {
-			newest, newestTime = hash, info.ModTime()
+			newest, newestData, newestTime = hash, data, info.ModTime()
 		}
 	}
 	if newest == "" {
 		return result, errors.New("kinko: 保存先に開ける世代がありません")
 	}
-	opened, err := Open(filepath.Join(col, newest+generationExt), password)
+	// Decrypt the bytes whose hash was just checked instead of opening the
+	// path again, which could have been replaced in the meantime.
+	doc, err := decryptDocument(newestData, password)
 	if err != nil {
 		return result, err
 	}
 	result.Generation = newest
 	result.MatchesLive = newest == live
-	result.Names = opened.Count()
+	result.Names = len(doc.Secrets)
 	if result.Damaged > 0 {
 		return result, fmt.Errorf("kinko: 保存先に壊れた世代が %d 件あります", result.Damaged)
 	}
@@ -711,14 +741,16 @@ func (v *Vault) FindGeneration(prefix string) (string, error) {
 // checking its hash and opening it with password. It never overwrites dest
 // and never touches the current vault.
 func RestoreGeneration(src, dest, password string) error {
-	data, err := os.ReadFile(src)
+	// src may be at a destination, so it is read like any destination file and
+	// the checked bytes are decrypted instead of opening the path again.
+	data, err := readPlainFile(src, generationCapacity)
 	if err != nil {
 		return fmt.Errorf("kinko: 世代を読めません: %w", err)
 	}
 	if hashHex(data)+generationExt != filepath.Base(src) {
 		return errors.New("kinko: 世代の内容が名前と一致しません（壊れている可能性があります）")
 	}
-	if _, err := Open(src, password); err != nil {
+	if _, err := decryptDocument(data, password); err != nil {
 		return err
 	}
 	target, err := canonicalPath(dest, true)

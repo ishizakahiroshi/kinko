@@ -433,6 +433,113 @@ func TestPruneKeepsGenerationWhoseDestinationCopyIsDamaged(t *testing.T) {
 	}
 }
 
+// statesWithin returns DestinationStates, failing the test when the call does
+// not return in time (a read that waits on a FIFO or reads without end).
+func statesWithin(t *testing.T, v *Vault, limit time.Duration) []DestinationState {
+	t.Helper()
+	done := make(chan []DestinationState, 1)
+	go func() { done <- v.DestinationStates() }()
+	select {
+	case states := <-done:
+		return states
+	case <-time.After(limit):
+		t.Fatal("reading the destination did not return in time")
+		return nil
+	}
+}
+
+// The marker is read on every status, push and save (prune runs on save). The
+// destination may be writable by others, so the marker counts only when it is
+// a regular file within a small limit; anything else is a mismatch.
+func TestDestinationMarkerIsReadOnlyAsASmallPlainFile(t *testing.T) {
+	v, _, d := newVaultWithDestination(t)
+	marker := filepath.Join(v.destinationCollection(d), markerFileName)
+	if states := statesWithin(t, v, 2*time.Second); len(states) != 1 || states[0].Err != nil {
+		t.Fatalf("states before planting = %+v", states)
+	}
+	requireMismatch := func(t *testing.T) {
+		t.Helper()
+		states := statesWithin(t, v, 2*time.Second)
+		if len(states) != 1 || !errors.Is(states[0].Err, ErrDestinationMismatch) {
+			t.Fatalf("states = %+v, want a mismatch", states)
+		}
+	}
+
+	t.Run("padded past the limit", func(t *testing.T) {
+		padded := d.Marker + strings.Repeat(" ", 1<<20) + "\n"
+		if err := os.WriteFile(marker, []byte(padded), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		requireMismatch(t)
+	})
+	t.Run("planted link", func(t *testing.T) {
+		outside := filepath.Join(t.TempDir(), "outside-marker")
+		if err := os.WriteFile(outside, []byte(d.Marker+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(marker); err != nil {
+			t.Fatal(err)
+		}
+		symlinkOrSkip(t, outside, marker)
+		requireMismatch(t)
+	})
+}
+
+// verify reads every copy at the destination. A copy that is a link is not a
+// copy kinko made, even when the file behind it has the right content.
+func TestVerifyDestinationTreatsALinkedCopyAsDamaged(t *testing.T) {
+	v, _, d := newVaultWithDestination(t)
+	saveValue(t, v, "one")
+	saveValue(t, v, "two")
+	if r := v.Push(time.Time{}); r[0].Err != nil || r[0].Pending != 0 {
+		t.Fatalf("push = %+v", r)
+	}
+	live := filepath.Join(v.destinationCollection(d), v.SnapshotHash()+generationExt)
+	data, err := os.ReadFile(live)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), "outside.age")
+	if err := os.WriteFile(outside, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(live); err != nil {
+		t.Fatal(err)
+	}
+	symlinkOrSkip(t, outside, live)
+
+	result, err := v.VerifyDestination(d, testPassword)
+	if err == nil || result.Damaged == 0 {
+		t.Fatalf("verify = %+v, %v; want the linked copy reported as damaged", result, err)
+	}
+}
+
+// restore reads a generation that may sit at a destination. A link there is
+// refused instead of followed.
+func TestRestoreRefusesALinkedGeneration(t *testing.T) {
+	v, _, _ := newVaultWithDestination(t)
+	saveValue(t, v, "linked")
+	dir, _ := v.GenerationsDir()
+	data, err := os.ReadFile(filepath.Join(dir, v.SnapshotHash()+generationExt))
+	if err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), "outside.age")
+	if err := os.WriteFile(outside, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	src := filepath.Join(t.TempDir(), v.SnapshotHash()+generationExt)
+	symlinkOrSkip(t, outside, src)
+
+	dest := filepath.Join(t.TempDir(), "restored.age")
+	if err := RestoreGeneration(src, dest, testPassword); err == nil {
+		t.Fatal("restore followed a linked generation")
+	}
+	if _, err := os.Lstat(dest); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("restore wrote a file from a linked generation: %v", err)
+	}
+}
+
 func TestDestinationRulesAndExport(t *testing.T) {
 	v, _, d := newVaultWithDestination(t)
 	if _, err := v.AddDestination(d.Path); err == nil {
