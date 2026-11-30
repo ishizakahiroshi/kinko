@@ -13,11 +13,13 @@
 POSIX shell で repo root から実行する。新規作成は hard link 対応の
 ローカル FS が必要。
 
-まずエージェント2つ分の一時 directory を用意する。
+まずエージェント2つ分の一時 directory を用意する。`add` のたびに残る世代も
+同じ一時 directory へ向け、利用者の設定ディレクトリに合成 vault の世代を残さない。
 
 ```sh
 demo=$(mktemp -d)
 mkdir -p "$demo/agent-a" "$demo/agent-b"
+export KINKO_GENERATIONS_DIR="$demo/generations"
 unset KINKO_PASSWORD
 ```
 
@@ -53,6 +55,6 @@ OTHER_TOKEN=${kinko:example-service/agent-b-token}
 自分の値で展開されて成功する。つまり保管庫の中身そのものが、
 そのエージェントが template 経由で受け取れる秘密の上限になる。
 
-終了後は一時 directory ごと削除する。`KINKO_VAULT` と `KINKO_PASSWORD` は
+終了後は一時 directory ごと削除する。`KINKO_VAULT`・`KINKO_GENERATIONS_DIR`・`KINKO_PASSWORD` は
 検証用 shell のみに設定し、実運用の保管庫パスへ流用しない。
 non-TTY の入力契約は [README](README.md) の値省略 `add` の説明と同じ。
