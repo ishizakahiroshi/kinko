@@ -352,7 +352,7 @@ credentialとして停止する。provider credentialを得た後でも、保管
 | 親環境の同じ名前よりテンプレートの値が子へ届く | `TestTemplateValueWinsOverParentEnvironment` |
 | テンプレートで予約変数を再注入させない | `TestExpandRejectsReservedPasswordVariable` |
 | 停止の signal で `run` が子より先に終わらない | `TestRunWaitsForChildAfterStopSignal` |
-| Unix の `run` は子に置き換わり、process group への signal が子へ 1 回だけ届く | `TestRunReplacesKinkoWithChild`, `TestRunGroupStopSignalReachesChildOnce` |
+| Unix の `run` は子に置き換わり、process group への signal が子へ 1 回だけ届き、子の signal による終了がそのまま見える | `TestRunReplacesKinkoWithChild`, `TestRunGroupStopSignalReachesChildOnce`, `TestRunChildSignalDeathIsSeenAsSignal` |
 | 子に置き換わってもテンプレートの値が親環境の同じ名前より優先される | `TestLastValueEnvironmentKeepsTemplateValue` |
 | テンプレートの 1 行の上限 | `TestExpandLineLengthLimit` |
 | 変更前後の世代と lineage | `TestGenerationsKeepEveryStepAndLinkLineage`, `TestLegacyVaultBaselineIsStored` |

@@ -304,6 +304,14 @@ func TestPracticalCLIHelper(t *testing.T) {
 		case <-time.After(10 * time.Second):
 			os.Exit(73)
 		}
+	case "wait-default":
+		// A synthetic child that keeps the default signal action, so a stop
+		// signal ends it as a signal death. It writes the marker, then waits.
+		if err := os.WriteFile(args[1], nil, 0o600); err != nil {
+			os.Exit(72)
+		}
+		time.Sleep(10 * time.Second)
+		os.Exit(73)
 	case "write-pid":
 		// A synthetic child that records its own process ID.
 		if err := os.WriteFile(args[1], []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {

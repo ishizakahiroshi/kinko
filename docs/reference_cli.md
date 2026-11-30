@@ -384,7 +384,10 @@ kinko_password=value
 | kinko command 成功 | `0` |
 | 引数、保管庫、password、template などの error | `1` |
 | `kinko run` の子プロセスが非 0 で終了 | 子プロセスと同じ code |
-| `kinko run` の子プロセスがシグナルで終了（Unix） | `128 + シグナル番号`（shの慣例と同じ） |
+| `kinko run` の子プロセスがシグナルで終了（Unix） | `kinko` は子に置き換わっているので、子と同じく signal による終了になる（shell の `$?` は `128 + シグナル番号`） |
+
+`128 + シグナル番号` の exit code へ写すのは、`kinko` が子に置き換わらずに子を待つ経路だけである
+（Go のテストなどで command 関数を同じ process の中で呼ぶ場合）。Windows では子を待ち、子の exit code で終わる。
 
 誤パスワードまたは破損した保管庫では、age が両者を区別できないため同じ error として
 扱う。CLI は password の確認を促すが、破損の可能性も残る。

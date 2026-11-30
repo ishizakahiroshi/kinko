@@ -47,6 +47,25 @@ func TestRunReplacesKinkoWithChild(t *testing.T) {
 	}
 }
 
+// The shipped CLI on Unix becomes the child, so a child killed by a signal is
+// seen by the caller as a signal death (a shell shows 128+n in $?), not as an
+// exit code that kinko chose. reference_cli.md's Exit code table states this.
+func TestRunChildSignalDeathIsSeenAsSignal(t *testing.T) {
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "child-ready")
+	cmd := kinkoRunCommand(t, dir, "wait-default", marker)
+	startKinkoRun(t, cmd)
+	waitForMarker(t, marker)
+	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	_ = cmd.Wait()
+	status, ok := cmd.ProcessState.Sys().(syscall.WaitStatus)
+	if !ok || !status.Signaled() || status.Signal() != syscall.SIGTERM {
+		t.Fatalf("kinko run ended with %v, want a death by SIGTERM", cmd.ProcessState)
+	}
+}
+
 // A stop signal sent to the whole process group (terminal close, `kill --
 // -PGID`, a service manager stopping the group) must reach the child once,
 // not once directly and once more through kinko.

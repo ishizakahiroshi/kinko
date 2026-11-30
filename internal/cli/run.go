@@ -194,11 +194,14 @@ func (e *ChildExitError) Error() string {
 	return fmt.Sprintf("kinko: 子プロセスが終了コード %d で終わりました", e.Code)
 }
 
-// childExitCode はexec.ExitErrorから終了コードを取り出す。シグナルで死んだ
-// 場合はExitCode()が-1（さらにos.Exitでは255）になり、「子と同じ終了コードで
-// 終わる」というreference_cli.mdの契約から外れるため、shが使う128+シグナル
-// 番号の慣例へ合わせる。Windowsではsyscall.WaitStatus.Signaled()が常にfalseを
-// 返すため、この分岐に入らずExitCode()がそのまま使われる。
+// childExitCode はexec.ExitErrorから終了コードを取り出す。子に置き換わらずに
+// 子を待つ経路（Windowsと、ReplaceProcessを立てないin-processの呼び出し）だけが
+// ここを通る。Unixの実際のCLIはexecveで子に置き換わるので、子がシグナルで
+// 死ねば呼び出し元にもシグナルによる終了として見え、この関数は使われない。
+// 待つ経路でシグナルで死んだ場合はExitCode()が-1（さらにos.Exitでは255）に
+// なるため、shellの$?と同じ128+シグナル番号へ合わせる（reference_cli.mdの
+// Exit code）。Windowsではsyscall.WaitStatus.Signaled()が常にfalseを返すため、
+// この分岐に入らずExitCode()がそのまま使われる。
 func childExitCode(exitErr *exec.ExitError) int {
 	if status, ok := exitErr.Sys().(syscall.WaitStatus); ok && status.Signaled() {
 		return 128 + int(status.Signal())
