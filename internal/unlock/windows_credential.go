@@ -50,20 +50,58 @@ type windowsCredentialNotFound struct{}
 
 func (windowsCredentialNotFound) Error() string { return "credential not found" }
 
-func (windowsCredentialManager) configured(route Route) (bool, error) {
-	raw, err := (windowsCredentialManager{}).read(route)
+// marked reads only the marker entry, which is written with an empty value.
+// It never reads the password entry.
+func (windowsCredentialManager) marked(route Route) (bool, error) {
+	raw, err := readWindowsCredential(windowsMarkerTarget(route))
 	if err != nil {
 		if errors.As(err, new(windowsCredentialNotFound)) {
 			return false, nil
 		}
 		return false, err
 	}
-	zeroBytes(raw)
+	if len(raw) != 0 {
+		// The marker is written empty. A value here was not written by kinko.
+		zeroBytes(raw)
+		return false, NewProviderError(ErrorCorruptEntry)
+	}
 	return true, nil
 }
 
 func (windowsCredentialManager) read(route Route) ([]byte, error) {
-	target, err := syscall.UTF16PtrFromString(windowsTarget(route))
+	raw, err := readWindowsCredential(windowsTarget(route))
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) == 0 {
+		return nil, NewProviderError(ErrorCorruptEntry)
+	}
+	return raw, nil
+}
+
+func (windowsCredentialManager) write(route Route, payload []byte) error {
+	if len(payload) == 0 {
+		return NewProviderError(ErrorCorruptEntry)
+	}
+	return writeWindowsCredential(windowsTarget(route), payload)
+}
+
+func (windowsCredentialManager) writeMarker(route Route) error {
+	return writeWindowsCredential(windowsMarkerTarget(route), nil)
+}
+
+func (windowsCredentialManager) delete(route Route) error {
+	return deleteWindowsCredential(windowsTarget(route))
+}
+
+func (windowsCredentialManager) deleteMarker(route Route) error {
+	return deleteWindowsCredential(windowsMarkerTarget(route))
+}
+
+// readWindowsCredential returns a copy of the entry's value; an entry with an
+// empty value returns an empty slice.
+func readWindowsCredential(name string) ([]byte, error) {
+	target, err := syscall.UTF16PtrFromString(name)
 	if err != nil {
 		return nil, NewProviderError(ErrorUnavailable)
 	}
@@ -86,7 +124,10 @@ func (windowsCredentialManager) read(route Route) ([]byte, error) {
 	}
 	defer procCredFree.Call(uintptr(unsafe.Pointer(native)))
 
-	if native.CredentialBlobSize == 0 || native.CredentialBlob == nil {
+	if native.CredentialBlobSize == 0 {
+		return []byte{}, nil
+	}
+	if native.CredentialBlob == nil {
 		return nil, NewProviderError(ErrorCorruptEntry)
 	}
 	blob := unsafe.Slice(native.CredentialBlob, native.CredentialBlobSize)
@@ -95,11 +136,10 @@ func (windowsCredentialManager) read(route Route) ([]byte, error) {
 	return copyOfBlob, nil
 }
 
-func (windowsCredentialManager) write(route Route, payload []byte) error {
-	if len(payload) == 0 {
-		return NewProviderError(ErrorCorruptEntry)
-	}
-	target, err := syscall.UTF16PtrFromString(windowsTarget(route))
+// writeWindowsCredential saves a generic entry. An empty payload saves an
+// entry with no value (CredentialBlob NULL, size 0).
+func writeWindowsCredential(name string, payload []byte) error {
+	target, err := syscall.UTF16PtrFromString(name)
 	if err != nil {
 		return NewProviderError(ErrorUnavailable)
 	}
@@ -114,9 +154,11 @@ func (windowsCredentialManager) write(route Route, payload []byte) error {
 		Type:               credTypeGeneric,
 		TargetName:         target,
 		CredentialBlobSize: uint32(len(blob)),
-		CredentialBlob:     &blob[0],
 		Persist:            credPersistLocalMachine,
 		UserName:           user,
+	}
+	if len(blob) > 0 {
+		native.CredentialBlob = &blob[0]
 	}
 	// LazyProc.Call は //go:uintptrescapes なので、native は呼び出しが戻るまで生存する。
 	// target / user / blob は native から参照されて同じく生存し、Go のヒープは object を
@@ -128,8 +170,8 @@ func (windowsCredentialManager) write(route Route, payload []byte) error {
 	return nil
 }
 
-func (windowsCredentialManager) delete(route Route) error {
-	target, err := syscall.UTF16PtrFromString(windowsTarget(route))
+func deleteWindowsCredential(name string) error {
+	target, err := syscall.UTF16PtrFromString(name)
 	if err != nil {
 		return NewProviderError(ErrorUnavailable)
 	}

@@ -7,9 +7,12 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ishizakahiroshi/kinko/internal/vault"
 )
@@ -279,6 +282,7 @@ func TestPracticalCLIHelper(t *testing.T) {
 	case "rm":
 		err = RemoveWithOptions(args[1:], options)
 	case "run":
+		options.ReplaceProcess = true
 		err = RunWithOptions(args[1:], options)
 	case "export":
 		err = ExportWithOptions(args[1:], options)
@@ -286,6 +290,57 @@ func TestPracticalCLIHelper(t *testing.T) {
 		err = BackupWithOptions(args[1:], options)
 	case "marker":
 		err = os.WriteFile(args[1], nil, 0o600)
+	case "wait-signal":
+		// A synthetic child that ends with 42 when the stop signal reaches it.
+		// It writes the marker only after it is ready to receive the signal.
+		stop := make(chan os.Signal, 1)
+		signal.Notify(stop, helperStopSignals()...)
+		if err := os.WriteFile(args[1], nil, 0o600); err != nil {
+			os.Exit(72)
+		}
+		select {
+		case <-stop:
+			os.Exit(42)
+		case <-time.After(10 * time.Second):
+			os.Exit(73)
+		}
+	case "wait-default":
+		// A synthetic child that keeps the default signal action, so a stop
+		// signal ends it as a signal death. It writes the marker, then waits.
+		if err := os.WriteFile(args[1], nil, 0o600); err != nil {
+			os.Exit(72)
+		}
+		time.Sleep(10 * time.Second)
+		os.Exit(73)
+	case "write-pid":
+		// A synthetic child that records its own process ID.
+		if err := os.WriteFile(args[1], []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
+			os.Exit(72)
+		}
+		os.Exit(0)
+	case "count-signal":
+		// A synthetic child that ends with 40 + the number of stop signals it
+		// received: it waits for the first one, then counts for a short while.
+		stop := make(chan os.Signal, 8)
+		signal.Notify(stop, helperStopSignals()...)
+		if err := os.WriteFile(args[1], nil, 0o600); err != nil {
+			os.Exit(72)
+		}
+		select {
+		case <-stop:
+		case <-time.After(10 * time.Second):
+			os.Exit(73)
+		}
+		received := 1
+		window := time.After(500 * time.Millisecond)
+		for {
+			select {
+			case <-stop:
+				received++
+			case <-window:
+				os.Exit(40 + received)
+			}
+		}
 	case "child":
 		for _, entry := range os.Environ() {
 			name, _, _ := strings.Cut(entry, "=")

@@ -148,6 +148,89 @@ func TestVerifyDestinationOpensTheLiveCopyAndDetectsDamage(t *testing.T) {
 	}
 }
 
+func TestDestinationStatesRejectsMalformedVerifiedRecord(t *testing.T) {
+	v, _, d := newVaultWithDestination(t)
+	saveValue(t, v, "verified")
+	v.Push(time.Time{})
+	record := filepath.Join(v.destinationCollection(d), verifiedFileName)
+
+	stateFor := func(t *testing.T) DestinationState {
+		t.Helper()
+		states := v.DestinationStates()
+		if len(states) != 1 || states[0].Err != nil {
+			t.Fatalf("states = %+v", states)
+		}
+		return states[0]
+	}
+	requireInvalid := func(t *testing.T) {
+		t.Helper()
+		st := stateFor(t)
+		if st.VerifiedAt != "" || st.VerifiedPrefix != "" || !st.VerifiedInvalid {
+			t.Fatalf("malformed record was accepted: at=%q prefix=%q invalid=%v",
+				st.VerifiedAt, st.VerifiedPrefix, st.VerifiedInvalid)
+		}
+	}
+	writeRecord := func(t *testing.T, content string) {
+		t.Helper()
+		if err := os.RemoveAll(record); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(record, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Run("well-formed", func(t *testing.T) {
+		writeRecord(t, "0123456789ab 2026-01-02T03:04:05Z\n")
+		st := stateFor(t)
+		if st.VerifiedPrefix != "0123456789ab" || st.VerifiedAt != "2026-01-02T03:04:05Z" || st.VerifiedInvalid {
+			t.Fatalf("well-formed record = %+v", st)
+		}
+	})
+	for name, content := range map[string]string{
+		"control sequence": "\x1b]0;synthetic\x07 2026-01-02T03:04:05Z\n",
+		"escape in time":   "0123456789ab \x1b[2J\n",
+		"not hex":          "zzzzzzzzzzzz 2026-01-02T03:04:05Z\n",
+		"short prefix":     "0123456789 2026-01-02T03:04:05Z\n",
+		"upper hex":        "0123456789AB 2026-01-02T03:04:05Z\n",
+		"not a time":       "0123456789ab yesterday\n",
+		"oversized":        "0123456789ab 2026-01-02T03:04:05Z" + strings.Repeat(" ", 200) + "\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			writeRecord(t, content)
+			requireInvalid(t)
+		})
+	}
+	t.Run("directory", func(t *testing.T) {
+		if err := os.RemoveAll(record); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(record, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		requireInvalid(t)
+		if err := os.Remove(record); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("planted link", func(t *testing.T) {
+		outside := filepath.Join(t.TempDir(), "outside-record")
+		if err := os.WriteFile(outside, []byte("0123456789ab 2026-01-02T03:04:05Z\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_ = os.RemoveAll(record)
+		symlinkOrSkip(t, outside, record)
+		requireInvalid(t)
+	})
+	t.Run("absent", func(t *testing.T) {
+		_ = os.RemoveAll(record)
+		st := stateFor(t)
+		if st.VerifiedAt != "" || st.VerifiedInvalid {
+			t.Fatalf("absent record = %+v, want never verified", st)
+		}
+	})
+}
+
 func symlinkOrSkip(t *testing.T, target, link string) {
 	t.Helper()
 	if err := os.Symlink(target, link); err != nil {
@@ -257,6 +340,203 @@ func TestRestoreWritesANewFileAndLeavesTheVault(t *testing.T) {
 	}
 	if _, err := v.FindGeneration("abc"); err == nil {
 		t.Fatal("a too-short prefix was accepted")
+	}
+}
+
+// A destination on a filesystem without hard links (FAT / exFAT) could be
+// registered but never receive a copy. AddDestination must refuse it before
+// anything is registered, and leave no marker behind.
+func TestAddDestinationRejectsFilesystemWithoutHardLinks(t *testing.T) {
+	privateGenerations(t)
+	v, err := Create(filepath.Join(t.TempDir(), "vault.age"), testPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(t.TempDir(), "fat-drive")
+	if err := os.Mkdir(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old := linkFile
+	linkFile = func(string, string) error { return errors.New("synthetic: hard links are not supported") }
+	t.Cleanup(func() { linkFile = old })
+
+	if _, err := v.AddDestination(root); err == nil {
+		t.Fatal("a destination without hard link support was registered")
+	}
+	if len(v.BackupDestinations()) != 0 {
+		t.Fatal("the rejected destination remained in the vault")
+	}
+	col := filepath.Join(root, destinationSubdir, collectionName(v.doc.VaultID))
+	if _, err := os.Stat(filepath.Join(col, markerFileName)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a marker was written at the rejected destination: %v", err)
+	}
+	entries, err := os.ReadDir(col)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("probe files were left at the destination: %d", len(entries))
+	}
+}
+
+// A file with the right name at the destination is not proof of a copy. When
+// the copy is damaged, the local generation must not be pruned.
+func TestPruneKeepsGenerationWhoseDestinationCopyIsDamaged(t *testing.T) {
+	v, _, d := newVaultWithDestination(t)
+	saveValue(t, v, "one")
+	saveValue(t, v, "two")
+	if r := v.Push(time.Time{}); r[0].Err != nil || r[0].Pending != 0 {
+		t.Fatalf("push = %+v", r)
+	}
+	dir, _ := v.GenerationsDir()
+	local, err := (&generationStore{dir: dir}).list()
+	if err != nil {
+		t.Fatal(err)
+	}
+	live := v.SnapshotHash()
+	var damaged, intact string
+	for _, f := range local {
+		if !f.committed || f.hash == live {
+			continue
+		}
+		if damaged == "" {
+			damaged = f.hash
+		} else if intact == "" {
+			intact = f.hash
+		}
+	}
+	if damaged == "" || intact == "" {
+		t.Fatalf("not enough old generations: %d", len(local))
+	}
+	// The damaged copy keeps the original size and differs in one byte, so only
+	// the hash comparison can tell it from an intact copy.
+	col := v.destinationCollection(d)
+	copyPath := filepath.Join(col, damaged+generationExt)
+	data, err := os.ReadFile(copyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data[len(data)/2] ^= 0xff
+	if err := os.WriteFile(copyPath, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	withRetention(t, 1, 0, 512<<20)
+	ageGenerations(t, dir, time.Hour)
+	saveValue(t, v, "three")
+
+	if _, err := os.Stat(filepath.Join(dir, damaged+generationExt)); err != nil {
+		t.Fatalf("a generation whose destination copy is damaged was pruned: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, intact+generationExt)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a generation with an intact copy was not pruned: %v", err)
+	}
+}
+
+// statesWithin returns DestinationStates, failing the test when the call does
+// not return in time (a read that waits on a FIFO or reads without end).
+func statesWithin(t *testing.T, v *Vault, limit time.Duration) []DestinationState {
+	t.Helper()
+	done := make(chan []DestinationState, 1)
+	go func() { done <- v.DestinationStates() }()
+	select {
+	case states := <-done:
+		return states
+	case <-time.After(limit):
+		t.Fatal("reading the destination did not return in time")
+		return nil
+	}
+}
+
+// The marker is read on every status, push and save (prune runs on save). The
+// destination may be writable by others, so the marker counts only when it is
+// a regular file within a small limit; anything else is a mismatch.
+func TestDestinationMarkerIsReadOnlyAsASmallPlainFile(t *testing.T) {
+	v, _, d := newVaultWithDestination(t)
+	marker := filepath.Join(v.destinationCollection(d), markerFileName)
+	if states := statesWithin(t, v, 2*time.Second); len(states) != 1 || states[0].Err != nil {
+		t.Fatalf("states before planting = %+v", states)
+	}
+	requireMismatch := func(t *testing.T) {
+		t.Helper()
+		states := statesWithin(t, v, 2*time.Second)
+		if len(states) != 1 || !errors.Is(states[0].Err, ErrDestinationMismatch) {
+			t.Fatalf("states = %+v, want a mismatch", states)
+		}
+	}
+
+	t.Run("padded past the limit", func(t *testing.T) {
+		padded := d.Marker + strings.Repeat(" ", 1<<20) + "\n"
+		if err := os.WriteFile(marker, []byte(padded), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		requireMismatch(t)
+	})
+	t.Run("planted link", func(t *testing.T) {
+		outside := filepath.Join(t.TempDir(), "outside-marker")
+		if err := os.WriteFile(outside, []byte(d.Marker+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(marker); err != nil {
+			t.Fatal(err)
+		}
+		symlinkOrSkip(t, outside, marker)
+		requireMismatch(t)
+	})
+}
+
+// verify reads every copy at the destination. A copy that is a link is not a
+// copy kinko made, even when the file behind it has the right content.
+func TestVerifyDestinationTreatsALinkedCopyAsDamaged(t *testing.T) {
+	v, _, d := newVaultWithDestination(t)
+	saveValue(t, v, "one")
+	saveValue(t, v, "two")
+	if r := v.Push(time.Time{}); r[0].Err != nil || r[0].Pending != 0 {
+		t.Fatalf("push = %+v", r)
+	}
+	live := filepath.Join(v.destinationCollection(d), v.SnapshotHash()+generationExt)
+	data, err := os.ReadFile(live)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), "outside.age")
+	if err := os.WriteFile(outside, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(live); err != nil {
+		t.Fatal(err)
+	}
+	symlinkOrSkip(t, outside, live)
+
+	result, err := v.VerifyDestination(d, testPassword)
+	if err == nil || result.Damaged == 0 {
+		t.Fatalf("verify = %+v, %v; want the linked copy reported as damaged", result, err)
+	}
+}
+
+// restore reads a generation that may sit at a destination. A link there is
+// refused instead of followed.
+func TestRestoreRefusesALinkedGeneration(t *testing.T) {
+	v, _, _ := newVaultWithDestination(t)
+	saveValue(t, v, "linked")
+	dir, _ := v.GenerationsDir()
+	data, err := os.ReadFile(filepath.Join(dir, v.SnapshotHash()+generationExt))
+	if err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), "outside.age")
+	if err := os.WriteFile(outside, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	src := filepath.Join(t.TempDir(), v.SnapshotHash()+generationExt)
+	symlinkOrSkip(t, outside, src)
+
+	dest := filepath.Join(t.TempDir(), "restored.age")
+	if err := RestoreGeneration(src, dest, testPassword); err == nil {
+		t.Fatal("restore followed a linked generation")
+	}
+	if _, err := os.Lstat(dest); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("restore wrote a file from a linked generation: %v", err)
 	}
 }
 

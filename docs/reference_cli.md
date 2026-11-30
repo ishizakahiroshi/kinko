@@ -52,6 +52,8 @@ kinko add example-service/api-token <値>
 - 空値を入力する場合も空の1行を渡す。入力自体の省略とは区別する
 - 値を引数で渡した場合は、process list と shell history に残る警告を標準エラーへ出す
 - 名前の前後の空白は除去し、空の名前は拒否する
+- 名前と値は UTF-8 の文字列に限る。不正な UTF-8 を含む名前は password 入力の前に、
+  値は値の入力直後（保管庫を開く前）に拒否する。任意のバイナリは base64 などにして保存する
 - 空文字の値は保存できる
 - 成功メッセージは標準エラーへ出す
 
@@ -118,6 +120,11 @@ kinko run --env-file=.env.tmpl -- your-command --flag
 - separator を省略する場合、最初の option ではない引数を command として扱う
 - 標準入力、標準出力、標準エラーを子プロセスへ接続する
 - 子が非 0 で終了した場合、その exit code で `kinko` も終了する
+- 子の起動後に停止の signal が来ても、`kinko` が子より先に終わることはない。Unix では `kinko` の process が
+  子の command に置き換わる（execve。process ID は同じ）。`kinko` の pid や process group へ送られた signal は
+  子へ 1 回だけ直接届き、子の終了状態（signal による終了を含む）がそのまま呼び出し元に見える。Windows では
+  Ctrl+C / Ctrl+Break と console の close 等を受けても終わらずに子の終了を待ち、転送もしない（子は同じ console
+  から自分で受け取る）。password の入力中は従来どおり Ctrl+C で中止できる
 - command を起動できない場合は通常の `kinko` error として終了する
 - 有効な行（空行・comment を除く）に kinko 参照が 1 件もなければ、保管庫を開かず
   password も求めない。comment 行だけにある参照は数えない
@@ -165,13 +172,20 @@ master passwordでsource vaultを開き、この端末のOS providerへcredentia
   configured、availableだけを表示し、vaultもOS credentialも変更しない
 - 実保存はTTYでだけ実行でき、`--yes`を指定しない場合は確認を求める
 - 既存credentialを更新するには`--replace`を指定する。旧credentialを先に削除する方式へは
-  黙って切り替えない
+  黙って切り替えない。Linuxで既存credentialが今の既定以外のcollectionにある場合（keyringの既定を
+  変えた後など）は、2件目を作らずに`already-configured`として止まる。`kinko unlock disable`の後に
+  setupをやり直す
 - legacy format 1 vaultの実setupでは、provider credentialとの照合用`vault_id`を暗号化JSONへ
   追加保存する。provider保存失敗後もmaster passwordで開ける
 - Windowsは`RtlGetVersion`で実ビルド番号を確認し、build 22000未満では`unsupported`として
   Hello interopとCredential Managerを呼ばない。対応buildでは`CheckAvailabilityAsync`でHello/PINの
   利用可否を確認してCredential Managerへ保存する。実際のunlockでHello本人確認を行う。`DeviceNotPresent`、
   `NotConfiguredForUser`、`DisabledByPolicy`、`DeviceBusy`、active application HWND不在では保存しない。
+  Windowsはmaster passwordの入ったcredentialを先に、値を持たない登録の目印を最後に保存する。目印の保存に
+  失敗した場合はerrorを返し、unlockは未登録として扱う（Helloを出さずmaster passwordへ）。setupを
+  もう一度実行すると目印を足す。目印より前の版で登録したcredentialが同じvault・同じpasswordなら、
+  `--replace`なしのsetupは既存credentialをそのまま残して目印だけを足す。違うvault・passwordのcredentialが
+  あれば`already-configured`で止まり、更新には`--replace`を指定する。
   macOSはKeychain user presence、Linuxは
   desktop Secret Serviceを使う。未対応OS、headless、provider UI表示前の利用不能は保存せず失敗する
 
@@ -189,7 +203,8 @@ configured: <true|false>
 available: <true|false>
 ```
 
-statusはvaultを開かず、vault fileやbackupを変更しない。
+statusはvaultを開かず、vault fileやbackupを変更しない。Windowsの`configured`は登録の目印の有無で、
+unlockが本人確認へ進むかと同じ判定である。statusはmaster passwordの入ったcredentialを読まない。
 
 ### `kinko unlock disable [--dry-run] [--yes]`
 
@@ -199,6 +214,8 @@ statusはvaultを開かず、vault fileやbackupを変更しない。
 - 実削除はTTYの確認、または明示的な`--yes`が必要
 - vault、backup、format、master passwordは変更しない
 - credentialが未設定またはproviderが未対応なら安全なerrorを返し、passwordを表示しない
+- Windowsは登録の目印を先に、master passwordの入ったcredentialを後に削除する。片方だけ残っていた場合も
+  残りを削除して成功する。目印を削除できなかった場合は、credentialも残してerrorを返す
 
 ### `kinko backup <サブコマンド>`
 
@@ -207,7 +224,9 @@ statusはvaultを開かず、vault fileやbackupを変更しない。
 
 - `backup status`: 標準出力へ `generations`（確定済みの世代数）、`latest`、`interrupted`（途中で止まった変更の世代数）、
   `usage`（使用量 / 上限）、`destinations` と保存先ごとの `state`（`ok` / `offline` / `mismatch` / `error`）、
-  `same-disk`（`true` / `false` / `unknown`）、`pending`（未転送数）、`verified` を出す。別のディスクと確認できた
+  `same-disk`（`true` / `false` / `unknown`）、`pending`（未転送数）、`verified`（`<時刻> <hash 先頭 12 文字>` /
+  `never` / `invalid`）を出す。保存先の確認記録が通常のファイルでない・128 byte を超える・hash 先頭と RFC 3339 の
+  時刻の形でないときは、中身を出さずに `invalid` と出す。別のディスクと確認できた
   保存先が 0 件なら、標準エラーへ「PC の故障・紛失には備えられていません」を出す。
 - `backup list`: 手元の世代を新しい順に `<hash 先頭 12 文字>  <時刻>  <大きさ>  <current|saved|interrupted>` で出す。
   中身は開かない。
@@ -215,6 +234,8 @@ statusはvaultを開かず、vault fileやbackupを変更しない。
   `kinko-backup/<不明瞭な名前>/` と目印ファイルを作り、ディスクの識別（Windows は volume serial、Linux / macOS は
   device ID）を記録してから、確定済みの世代をすべて写す。登録は暗号化された保管庫の中に保存するので、
   この操作でも世代が増える。保管庫と同じディスクなら PC 外に数えず、識別できなければ「確認できない」と表示する。
+  写しは hard link で公開するため、登録の前に保存先で hard link を試し、作れない filesystem（FAT / exFAT など）は
+  目印を書かずに失敗する（登録しない）。
 - `backup remove <場所> [--yes]`: 未転送の件数を示し、TTY の確認または `--yes` の後に登録だけを外す。
   保存先の写しは消さない。
 - `backup push`: 保存先ごとに、無い確定済みの世代を写す。写しは同じ名前の新規ファイルとして、temp の sync・close の
@@ -229,6 +250,8 @@ statusはvaultを開かず、vault fileやbackupを変更しない。
 `add` と `rm` の保存が成功した後、保存先があれば 1 回だけ自動で写す（最大 2 秒。`get`・`list`・`run` では写さない）。
 間に合わない・接続されていない場合も変更は成功のままで、標準エラーに未転送の件数を出す。保存先に写っていない世代は、
 手元の保持の整理で消さない（保存先が接続されていない間は手元の世代が増え続け、上限に達すると変更を止める）。
+整理で消す候補になった世代は、保存先の写しを読み戻して hash を照合し、合わない写し（壊れた・別の内容・リンク）しか
+無ければ手元に残す。
 
 ### `kinko --master-password <command> ...`
 
@@ -239,7 +262,9 @@ statusはvaultを開かず、vault fileやbackupを変更しない。
 通常のTTY解除はproviderを1 invocationにつき最大1回試す。provider呼び出しには既定10秒のdeadlineを
 適用する。未設定・未対応・UI表示前の利用不能だけはmaster passwordへfallbackし、OS認証request開始後
 のcancel、retry exhaustion、timeout、DeviceBusy、async failure、credentialとvaultの不一致は同じ
-invocationで追加promptせず停止する。OS側APIがcontext cancellationを受け取らない場合もCLIはdeadline
+invocationで追加promptせず停止する。providerのcredentialで保管庫を開けないとき、credentialとvaultの
+不一致と表示するのはpassword違いとvault ID不一致だけで、保管庫が無い・読めない・新しい形式は、その理由を
+そのまま表示して停止する。OS側APIがcontext cancellationを受け取らない場合もCLIはdeadline
 で戻るが、OS dialog自体が残る可能性があるため、明示的に閉じてから再実行する。
 
 ### Version と help
@@ -328,6 +353,10 @@ COMBINED=prefix-${kinko:example-service/id}-suffix
 - secret の空文字と、存在しない secret は区別する
 - 存在しない参照が 1 つでもあれば、空値で起動せず全体を失敗させる
 
+参照できる名前と設定できる key 名は制限しない（`KINKO_PASSWORD` を除く）。テンプレートは子へ渡す秘密と、
+`LD_PRELOAD`・`NODE_OPTIONS` のように子が読み込むコードを変える変数を決められるので、テンプレートの書き手も
+信頼境界に入る。自分か信頼できる人が書いたテンプレートだけを使う。
+
 ### dotenv や shell との違い
 
 テンプレートは完全な dotenv parser や shell parser ではない。
@@ -363,7 +392,10 @@ kinko_password=value
 | kinko command 成功 | `0` |
 | 引数、保管庫、password、template などの error | `1` |
 | `kinko run` の子プロセスが非 0 で終了 | 子プロセスと同じ code |
-| `kinko run` の子プロセスがシグナルで終了（Unix） | `128 + シグナル番号`（shの慣例と同じ） |
+| `kinko run` の子プロセスがシグナルで終了（Unix） | `kinko` は子に置き換わっているので、子と同じく signal による終了になる（shell の `$?` は `128 + シグナル番号`） |
+
+`128 + シグナル番号` の exit code へ写すのは、`kinko` が子に置き換わらずに子を待つ経路だけである
+（Go のテストなどで command 関数を同じ process の中で呼ぶ場合）。Windows では子を待ち、子の exit code で終わる。
 
 誤パスワードまたは破損した保管庫では、age が両者を区別できないため同じ error として
 扱う。CLI は password の確認を促すが、破損の可能性も残る。
@@ -396,11 +428,13 @@ kinko_password=value
 
 [合成データの一連操作](../examples/README.md) は、名前だけの template と値を表示しない子 command を含む。
 
-FAT / exFAT など hard link 非対応 FS での新規作成・export は非対応であり、安全に失敗する。
+FAT / exFAT など hard link 非対応 FS での新規作成・export・`backup add` の保存先は非対応であり、安全に失敗する。
 未検証の FS を対応済みとは扱わない。
 
-Windows の Hello 本人確認後に credential 読出しが失敗した場合は、未登録・削除済み・一時的な
-store failure を含め `credential-read-failed` で停止する。その invocation では password へ戻らない。
-明示的に `--master-password` を指定した別 invocation で再実行できる。未登録確認のために本人確認前へ
-credential read を移していない。Linux Secret Service の prompt不要 sentinel `/` は成功として扱い、
+Windows は Hello の本人確認の前に、値を持たない登録の目印だけを Credential Manager から読む。目印が無ければ
+Hello を出さず `not-configured` として master password へ fallback する。master password の入った credential は
+本人確認の後にだけ読む。目印があり、本人確認後に credential 読出しが失敗した場合は、その間に削除された場合・
+一時的な store failure を含め `credential-read-failed` で停止する。その invocation では password へ戻らない。
+明示的に `--master-password` を指定した別 invocation で再実行できる。目印だけが残っている場合は
+`kinko unlock disable` の後に setup をやり直す。Linux Secret Service の prompt不要 sentinel `/` は成功として扱い、
 実際の prompt object は起動せず停止する。これらの合成 test は native acceptance の証明ではない。

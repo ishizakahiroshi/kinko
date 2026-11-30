@@ -136,8 +136,12 @@ path and do not silently fall back to `docs/local` when the entry is missing.
 書く瞬間の責務（固有名詞の一般化・fixture は合成データ等）は上記「AI 作業共通ルール」の参照先に従う。このリポジトリ固有の配線は以下:
 
 - scanner: doxguard と gitleaks（手動実行: `node scripts/secrets-scan.dual.mjs --native-only --staged`。`DOXGUARD_PACKAGE_ROOT` で導入済みの doxguard を指す）
-- layer 2: pre-commit hook（husky or `.githooks/`）/ layer 3: `.github/workflows/secrets-scan.yml` / layer 4: release ゲート
-- env: 監視語リスト（watchlist）は公開しない。未設定の環境（公開 CI を含む）では構造パターンのみで継続する
+- layer 2: このリポジトリには置いていない。`.githooks/pre-commit` は何も検査しない（`install-hooks.*` は
+  `core.hooksPath` を設定するだけ）/ layer 3: `.github/workflows/secrets-scan.yml`（構造パターンだけ）/
+  layer 4: リポジトリの外の release ゲート（`release.yml` には scan の工程は無い）
+- 監視語（watchlist）の検査は、このリポジトリの中では行わない。`secrets-scan.dual.mjs` は監視語の設定を
+  受け付けない（watchlist を読んだ報告は失敗として扱う）。行うなら、リポジトリの外の release ゲートで行う
+- env: 監視語リスト（watchlist）は公開しない。公開 CI と手元の `secrets-scan.dual.mjs` は構造パターンのみで動く
 - 参照実装・設計詳細: `worklog-bridge` リポの `docs/local/secrets-scan-design/`（gitignored・公開しない）
 
 ## 関連ドキュメント

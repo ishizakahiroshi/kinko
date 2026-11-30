@@ -117,11 +117,16 @@ func (s *generationStore) markerPath(hash string) string {
 func (s *generationStore) put(ciphertext []byte) (string, error) {
 	hash := hashHex(ciphertext)
 	final := s.path(hash)
-	if existing, err := os.ReadFile(final); err == nil {
+	// The store may be a destination that others can write to, so files are
+	// read back only as regular files of the expected size (readPlainFile).
+	size := int64(len(ciphertext))
+	if existing, err := readPlainFile(final, size); err == nil {
 		if hashHex(existing) != hash {
 			return "", ErrGenerationConflict
 		}
 		return hash, nil
+	} else if errors.Is(err, errNotPlainFile) {
+		return "", ErrGenerationConflict
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return "", fmt.Errorf("kinko: 世代を確認できません: %w", err)
 	}
@@ -149,7 +154,7 @@ func (s *generationStore) put(ciphertext []byte) (string, error) {
 	}
 	if err := os.Link(tmpName, final); err != nil {
 		if errors.Is(err, os.ErrExist) {
-			existing, readErr := os.ReadFile(final)
+			existing, readErr := readPlainFile(final, size)
 			if readErr == nil && hashHex(existing) == hash {
 				return hash, nil
 			}
@@ -160,7 +165,7 @@ func (s *generationStore) put(ciphertext []byte) (string, error) {
 	if err := syncDir(s.dir); err != nil {
 		return "", err
 	}
-	readBack, err := os.ReadFile(final)
+	readBack, err := readPlainFile(final, size)
 	if err != nil || hashHex(readBack) != hash {
 		return "", errors.New("kinko: 保存した世代を読み戻して確認できません")
 	}

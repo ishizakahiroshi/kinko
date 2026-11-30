@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"regexp"
 	"strings"
 	"syscall"
@@ -85,11 +86,33 @@ done:
 		return err
 	}
 
+	childEnv := childEnvironment(os.Environ(), env)
+
+	// A stop signal (Ctrl+C, SIGTERM) must not end kinko before the child: the
+	// child would keep running without its parent and the exit code contract
+	// would be lost. On Unix the CLI therefore becomes the child (same process
+	// ID); signals then reach the child directly and exactly once.
+	if options.ReplaceProcess {
+		if replaced, err := replaceWithChild(rest, childEnv); replaced {
+			return err
+		}
+	}
+
 	cmd := exec.Command(rest[0], rest[1:]...)
-	cmd.Env = childEnvironment(os.Environ(), env)
+	cmd.Env = childEnv
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
+
+	// Where kinko cannot become the child (Windows), it holds the console stop
+	// events and waits for the child, which receives the same events itself.
+	// Registered after the vault is opened so Ctrl+C still cancels the password
+	// prompt. Notify with no signals would catch every signal, hence the check.
+	if len(runSignals) > 0 {
+		signals := make(chan os.Signal, 1)
+		signal.Notify(signals, runSignals...)
+		defer signal.Stop(signals)
+	}
 
 	if err := cmd.Run(); err != nil {
 		var exitErr *exec.ExitError
@@ -103,6 +126,26 @@ done:
 		return fmt.Errorf("kinko: コマンドを実行できません: %w", err)
 	}
 	return nil
+}
+
+// lastValueEnvironment keeps only the last entry for each name, as os/exec does
+// before starting a process. execve takes the list as is and C getenv returns
+// the first match, so without this a parent variable would win over the
+// template value of the same name when kinko replaces itself with the child.
+func lastValueEnvironment(env []string) []string {
+	last := make(map[string]int, len(env))
+	for i, entry := range env {
+		name, _, _ := strings.Cut(entry, "=")
+		last[name] = i
+	}
+	out := make([]string, 0, len(last))
+	for i, entry := range env {
+		name, _, _ := strings.Cut(entry, "=")
+		if last[name] == i {
+			out = append(out, entry)
+		}
+	}
+	return out
 }
 
 // loadEnv はenvFileを読み、${kinko:...}参照を実値へ展開したKEY=VALUE一覧を返す。
@@ -151,11 +194,14 @@ func (e *ChildExitError) Error() string {
 	return fmt.Sprintf("kinko: 子プロセスが終了コード %d で終わりました", e.Code)
 }
 
-// childExitCode はexec.ExitErrorから終了コードを取り出す。シグナルで死んだ
-// 場合はExitCode()が-1（さらにos.Exitでは255）になり、「子と同じ終了コードで
-// 終わる」というreference_cli.mdの契約から外れるため、shが使う128+シグナル
-// 番号の慣例へ合わせる。Windowsではsyscall.WaitStatus.Signaled()が常にfalseを
-// 返すため、この分岐に入らずExitCode()がそのまま使われる。
+// childExitCode はexec.ExitErrorから終了コードを取り出す。子に置き換わらずに
+// 子を待つ経路（Windowsと、ReplaceProcessを立てないin-processの呼び出し）だけが
+// ここを通る。Unixの実際のCLIはexecveで子に置き換わるので、子がシグナルで
+// 死ねば呼び出し元にもシグナルによる終了として見え、この関数は使われない。
+// 待つ経路でシグナルで死んだ場合はExitCode()が-1（さらにos.Exitでは255）に
+// なるため、shellの$?と同じ128+シグナル番号へ合わせる（reference_cli.mdの
+// Exit code）。Windowsではsyscall.WaitStatus.Signaled()が常にfalseを返すため、
+// この分岐に入らずExitCode()がそのまま使われる。
 func childExitCode(exitErr *exec.ExitError) int {
 	if status, ok := exitErr.Sys().(syscall.WaitStatus); ok && status.Signaled() {
 		return 128 + int(status.Signal())

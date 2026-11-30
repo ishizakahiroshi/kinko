@@ -43,6 +43,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"filippo.io/age"
 )
@@ -58,6 +59,13 @@ var ErrNotFound = errors.New("kinko: 指定された名前の秘密がありま�
 
 // ErrWrongPassword はパスワードが違う（または壊れている）ことを表す。
 var ErrWrongPassword = errors.New("kinko: パスワードが違うか、保管庫が壊れています")
+
+// ErrInvalidUTF8 は名前か値が UTF-8 として正しくないことを表す。
+//
+// 保管庫の中身は JSON で、encoding/json は不正なバイトを U+FFFD へ黙って
+// 置き換える。名前が置き換えで衝突すると重複 key の保管庫が書かれ、以後
+// 開けなくなるので、保存より前に拒否する。値は表示しない。
+var ErrInvalidUTF8 = errors.New("kinko: 名前と値は UTF-8 の文字列にしてください（任意のバイナリは base64 などで保存してください）")
 
 type document struct {
 	Version int                        `json:"version"`
@@ -113,26 +121,41 @@ func Open(path, password string) (*Vault, error) {
 
 	canonical, err := canonicalPath(path, false)
 	if err != nil {
+		// Before the first init the parent folder does not exist either.
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, missingVaultError(path)
+		}
 		return nil, err
 	}
 	raw, err := os.ReadFile(canonical)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return nil, fmt.Errorf("kinko: 保管庫がありません（kinko init で作成してください）: %s", path)
+			return nil, missingVaultError(path)
 		}
 		return nil, fmt.Errorf("kinko: 保管庫を読めません: %w", err)
 	}
 
+	doc, err := decryptDocument(raw, password)
+	if err != nil {
+		return nil, err
+	}
+	return &Vault{path: canonical, doc: doc, snapshot: sha256.Sum256(raw), loaded: true}, nil
+}
+
+// decryptDocument decrypts and validates vault ciphertext that is already in
+// memory. Open uses it for the vault file; backup verify and restore use it for
+// bytes whose hash they have already checked, so the file is not read twice.
+func decryptDocument(raw []byte, password string) (document, error) {
 	identity, err := age.NewScryptIdentity(password)
 	if err != nil {
-		return nil, fmt.Errorf("kinko: 鍵を組み立てられません: %w", err)
+		return document{}, fmt.Errorf("kinko: 鍵を組み立てられません: %w", err)
 	}
 
 	plain, err := age.Decrypt(bytes.NewReader(raw), identity)
 	if err != nil {
 		// age は「パスワード違い」と「ファイル破損」を区別しない。
 		// 利用者にとって最初に確かめるのはパスワードなので、そちらを前に出す。
-		return nil, ErrWrongPassword
+		return document{}, ErrWrongPassword
 	}
 
 	// A second Decode must reach authenticated EOF, including whitespace across
@@ -140,25 +163,28 @@ func Open(path, password string) (*Vault, error) {
 	decoder := json.NewDecoder(plain)
 	var doc document
 	if err := decoder.Decode(&doc); err != nil {
-		return nil, errors.New("kinko: 保管庫の中身を解釈できません")
+		return document{}, errors.New("kinko: 保管庫の中身を解釈できません")
 	}
 	var trailing json.RawMessage
 	if err := decoder.Decode(&trailing); err != io.EOF {
-		return nil, errors.New("kinko: 保管庫の終端を検証できません")
+		return document{}, errors.New("kinko: 保管庫の終端を検証できません")
 	}
 	if doc.Version > FormatVersion {
-		return nil, fmt.Errorf(
+		return document{}, fmt.Errorf(
 			"kinko: この保管庫は新しい形式です（形式 %d・このコマンドは %d まで）。kinko を更新してください",
 			doc.Version, FormatVersion)
 	}
 	if doc.Version != FormatVersion || doc.Secrets == nil {
-		return nil, errors.New("kinko: 保管庫の形式が不正です")
+		return document{}, errors.New("kinko: 保管庫の形式が不正です")
 	}
 	if doc.VaultID != "" && !validVaultID(doc.VaultID) {
-		return nil, errors.New("kinko: 保管庫の識別子が不正です")
+		return document{}, errors.New("kinko: 保管庫の識別子が不正です")
 	}
+	return doc, nil
+}
 
-	return &Vault{path: canonical, doc: doc, snapshot: sha256.Sum256(raw), loaded: true}, nil
+func missingVaultError(path string) error {
+	return fmt.Errorf("kinko: 保管庫がありません（kinko init で作成してください）: %s", path)
 }
 
 // Get は秘密を1件取り出す。
@@ -176,6 +202,9 @@ func (v *Vault) Set(name, value string) error {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return errors.New("kinko: 名前が空です")
+	}
+	if !utf8.ValidString(name) || !utf8.ValidString(value) {
+		return ErrInvalidUTF8
 	}
 	v.doc.Secrets[name] = value
 	return nil

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -56,6 +57,27 @@ func TestAddWithOptionsJoinsMultipleArgsWithSpace(t *testing.T) {
 	}
 	if want := "part-one part-two"; got != want {
 		t.Fatalf("value = %q, want %q（複数引数はスペースで結合されるはず）", got, want)
+	}
+}
+
+// 不正な UTF-8 の名前・値は、保管庫を開く前（password を聞く前）に止める。
+// 保管庫の無い path を指しておき、保管庫のエラーではなく UTF-8 のエラーが出ることを見る。
+func TestAddWithOptionsRejectsInvalidUTF8BeforeOpeningVault(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "vault.age")
+	t.Setenv(EnvVaultPath, path)
+	t.Setenv(EnvPassword, "synthetic-master-password")
+
+	for _, args := range [][]string{
+		{"example-service/\xe9", "synthetic-value"},
+		{"example-service/token", "synthetic\xffvalue"},
+	} {
+		err := AddWithOptions(args, CommandOptions{})
+		if !errors.Is(err, vault.ErrInvalidUTF8) {
+			t.Fatalf("err = %v, want ErrInvalidUTF8", err)
+		}
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("保管庫が作られた: %v", err)
 	}
 }
 

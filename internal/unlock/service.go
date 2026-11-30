@@ -112,7 +112,15 @@ func OpenVault(ctx context.Context, path string, options OpenOptions) (*OpenResu
 				providerErr = NewProviderError(ErrorCorruptEntry)
 			} else {
 				opened, openErr := vault.Open(path, credential.Password)
-				if openErr != nil || opened.VaultID() == "" || opened.VaultID() != credential.VaultID {
+				if openErr != nil {
+					// Only a password the vault rejects means the credential is stale.
+					// A missing, unreadable or newer-format vault keeps its own reason.
+					if errors.Is(openErr, vault.ErrWrongPassword) {
+						return nil, CredentialMismatchError{}
+					}
+					return nil, openErr
+				}
+				if opened.VaultID() == "" || opened.VaultID() != credential.VaultID {
 					return nil, CredentialMismatchError{}
 				}
 				return &OpenResult{

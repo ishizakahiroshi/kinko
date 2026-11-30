@@ -88,6 +88,7 @@ func run() error {
 	case "rm", "remove", "delete":
 		return cli.RemoveWithOptions(args, options)
 	case "run":
+		options.ReplaceProcess = true
 		return cli.RunWithOptions(args, options)
 	case "export":
 		return cli.ExportWithOptions(args, options)
@@ -146,5 +147,7 @@ func usage() {
 テンプレの書き方（このファイルはリポジトリへ入れてよい）:
   DB_PASSWORD=${kinko:myapp/db_password}
   SMTP_USER=noreply@example.com
+  使うのは自分か信頼できる人が書いたテンプレートに限る。テンプレートは、子へ渡す
+  秘密の名前と、任意の環境変数（LD_PRELOAD・NODE_OPTIONS など）を決められる。
 `)
 }

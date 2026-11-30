@@ -112,6 +112,8 @@ kinko unlock setup --dry-run
 ## 子プロセスへ秘密を渡す
 
 実値を含まないテンプレートを作ります。このテンプレートはリポジトリで管理できます。
+ただし使うのは、自分か信頼できる人が書いたテンプレートに限ってください。テンプレートは、子へ渡す秘密の名前と、
+任意の環境変数（`LD_PRELOAD`・`NODE_OPTIONS` など、子が読み込むコードを変えられるものを含む）を決められます。
 
 ```dotenv
 API_TOKEN=${kinko:example-service/api-token}
@@ -124,13 +126,19 @@ APP_MODE=development
 kinko run --env-file .env.tmpl -- your-command --flag
 ```
 
+子の実行中に Ctrl+C を押したり `kinko` へ SIGTERM が送られたりしても、`kinko` が子より先に終わることは
+ありません。macOS / Linux では `kinko` がそのまま子のコマンドに置き換わる（プロセス ID は同じ）ので、
+signal は子へ 1 回だけ届き、終了コードも子のものになります。Windows では `kinko` が子の終了を待ち、
+同じ終了コードで終わります。
+
 実値を埋めた `.env` ファイルは作りません。`KINKO_PASSWORD` を自動処理で使った場合も、
 そのマスターパスワードは子プロセスの環境から除外します。テンプレート側で
 `KINKO_PASSWORD` を設定することも拒否します。
 
 ただし、渡した個別の秘密は子プロセスから見えます。子プロセスが環境変数を表示、保存、
 外部送信すれば漏洩します。`kinko run` は信頼できないプログラムを安全にする仕組みでは
-ありません。
+ありません。他人が書いたテンプレート（clone したリポジトリや pull request で入った変更）は、実行前に
+参照する名前と設定する変数を確かめてください。
 
 ## コマンド
 
@@ -168,6 +176,9 @@ retry exhaustion、timeout、DeviceBusy、request開始後のasync failure、sta
 停止します。provider呼び出しには既定10秒のdeadlineを適用し、`unlock status`と`unlock setup --dry-run`
 は`availability`（Windows Helloの未設定・deviceなし・policy・busyを含む）も表示します。保存せずに
 状態だけを確認します。Windowsは実ビルド22000未満では未対応としてHello interopとCredential Managerを呼びません。
+Windowsは登録のときに、値を持たない目印をもう1件保存します。解除のときは本人確認の前にこの目印だけを見て、
+無ければHelloを出さずにmaster passwordへ進みます。master passwordの入ったcredentialは本人確認の後にだけ読みます。
+目印より前の版で登録した場合は、`kinko unlock setup`をもう一度実行すると目印が足されます。
 実保存はTTYと明示確認が必要で、既存credentialの更新には`--replace`を指定します。
 
 format 1の任意metadataとして`vault_id`を使う方式は2026-08-13に承認済みです。旧writerが未知fieldを
@@ -214,9 +225,15 @@ kinko backup restore <hash> restored.age   # その時点の保管庫を新し�
 
 戻したファイルへ `KINKO_VAULT` を向けて `get` すれば、消した値を取り出して今の保管庫へ `add` できます。
 
+今の保管庫そのものが開けなくなった（「保管庫の中身を解釈できません」など）ときは、`backup restore` も
+使えません。`kinko-generations` の中のフォルダから、更新日時の新しい `.age` を 1 つずつ別の場所へコピーして
+`KINKO_VAULT` を向け、同じパスワードで開けるものを探し、開けたら `kinko export` で新しいファイルへ書き出します。
+
 手元の世代は同じ PC の中にあるので、PC の故障や紛失には備えられません。USB メモリや別の PC の共有フォルダなど、
 PC の外の場所を登録すると、以後 `add`・`rm` のたびにそこへ自動で写します（最大 2 秒待ち、間に合わなければ
 次の機会に写します）。写すのは追記だけで、保存先のファイルを消したり上書きしたりしません。
+保存先は hard link に対応した filesystem（NTFS・ext4・APFS など）が必要です。市販の USB メモリに多い
+FAT32 / exFAT は登録の時点で断るので、使う前に NTFS などで初期化してください。
 
 ```sh
 kinko backup add E:\              # 保存先を登録して、今ある世代を写す
@@ -243,7 +260,7 @@ PC を失ったときは、新しい PC で保存先の `kinko-backup` の中の
 ID が無い場合は source を一度保存して ID を付け、backup に同じ ID を引き継ぎます。
 その後の export が失敗しても、source への ID 付与は残り得ます。
 新規作成と export は `os.Link` による hard link を使うため、対応するローカル filesystem が必要です。
-FAT / exFAT など hard link 非対応 FS では新規作成・export は非対応で、安全に失敗します。
+FAT / exFAT など hard link 非対応 FS では新規作成・export・`backup add` の保存先は非対応で、安全に失敗します。
 手元の NTFS では合成 Create / Export を確認しましたが、未検証 FS を対応済みとは扱いません。
 network/sync filesystem、hard-link 別名、第三者による directory/lock 変更への排他保証はありません。
 暗号文 file の sync は行いますが directory metadata の fsync はなく、完全な電源断耐性は保証しません。

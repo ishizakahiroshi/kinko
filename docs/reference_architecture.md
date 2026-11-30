@@ -121,9 +121,13 @@ TTY command
 OS credentialにはvault pathそのものではなく、正規化絶対pathをhashしたroute keyを使う。
 credential payloadの`vault_id`と暗号化JSON内のIDを照合するため、同じpathへ別vaultを置いた
 場合の取り違えを黙ってpassword promptへ流さない。WindowsはRtlGetVersionでbuild 22000以上かを先に
-確認し、旧buildではHello interopとCredential Managerを呼ばない。対応buildではCheckAvailabilityAsyncで利用可能性と
+確認し、旧buildではHello interopとCredential Managerを呼ばない。Credential Managerには
+route ごとに 2 件を保存する。master passwordとvault_idを入れたcredential（`kinko/unlock/v1/<route key>`）と、
+値を持たない登録の目印（`kinko/unlock-registered/v1/<route key>`）である。Credential Managerは読むと値ごと
+返すため、本人確認の前に見るのは目印だけにする。目印が無ければHelloを出さずに`not-configured`として
+master passwordへfallbackし、目印があればCheckAvailabilityAsyncで利用可能性と
 active application HWNDを確認し、UserConsentVerifierの成功後に
-Credential Managerを読む`application-gated`、macOSはKeychain access controlに任せる
+master passwordの入ったcredentialを読む`application-gated`、macOSはKeychain access controlに任せる
 `credential-bound`、Linux Secret Serviceはlogin keyringの状態を保証しないため
 `session-protected`と表示する。
 
@@ -205,13 +209,27 @@ CLI が stderr に 1 行の注意を出す。
 保存先には `kinko-backup/<collection>/` を作り、乱数の目印 `.kinko-destination` を置く。転送の前後に、root が
 あること・目印が一致すること・ディスク識別が登録時と同じことを確かめ、違えば何も写さない。保存先の root が
 消えても kinko は作り直さない（抜いた USB の mount point が空の local folder に変わる事故を、目印の不一致で止める）。
-写すのは確定済みの世代だけで、新規の名前として追記し、削除・整理・上書きは伝えない。保存先に無い世代は手元の
-保持の整理から外す。ディスク識別は volume / filesystem の単位で、同じ物理ディスクの別 partition や、物理的に
+写すのは確定済みの世代だけで、新規の名前として追記し、削除・整理・上書きは伝えない。写しは hard link で公開する
+ので、保存先も hard link に対応した filesystem である必要がある。登録（`backup add`）のときに collection の中で
+hard link を試し、作れなければ目印を書く前に登録を拒む（FAT / exFAT の USB メモリは保存先に使えない）。
+保存先に正しい写しが無い世代は手元の保持の整理から外す。整理で消す候補になった世代に限り、保存先の同じ名前の
+file が通常 file で、大きさが手元と同じで、中身の hash が名前と一致するかを読み戻して確かめ、合わなければ
+（壊れた写し・置かれた別の file・リンク）写していないものとして手元に残す。`pending` の数え方は名前の有無のままで、
+壊れた写しは `verify` で見つける。ディスク識別は volume / filesystem の単位で、同じ物理ディスクの別 partition や、物理的に
 同じ場所に置いた媒体までは見分けられない（PC 外かどうかの最終確認は利用者に残る）。
 保存先は共有フォルダのように他人が書き込める場合があるため、kinko が作る `kinko-backup` と `<collection>` が
 symlink / junction になっていたら、登録・転送・確認のどれでも使わない（root 自体は利用者が選んだ mount point や
 link でもよい）。`verify` の記録 `.kinko-verified` は、既存のパスを開かずに一時 file から rename で置き換え、
 その名前に通常 file 以外があれば記録を拒否する。リンク先の別 file を切り詰める書き込みはしない。
+`status` で読むときも、通常 file であること・128 byte 以内であること・hash 先頭（小文字 hex 12 文字）と
+RFC 3339 の時刻の形であることを確かめ、合わなければ中身を表示せず `invalid` とする（端末の制御文字を流さない）。
+記録は保存先に平文で置くため、保存先へ書ける人による確認時刻の偽装までは防がない。
+保存先の file（目印・確認記録・写し）を読むときは、どれも同じ読み方をする。Lstat で通常 file かと大きさを確かめ、
+1 回だけ開き（Unix では最後の名前のリンクを辿らず、FIFO で書き手を待たない）、開いた handle でも通常 file で
+同じ file かを確かめ、上限（目印は 64 byte、確認記録は 128 byte、写しは手元の大きさか世代の容量）までしか読まない。
+合わない目印は登録したものと違う保存先として扱う。これで、保存先へ書ける人が目印を FIFO や大きな file に
+置き換えても、`status` や保存のたびの整理が止まったり、メモリを使い切ったりしない。`verify` と `restore` は、
+hash を確かめた bytes をそのまま復号し、同じ path を開き直さない。
 
 `add` / `rm` の後の自動転送は別 goroutine で行い、2 秒で待つのをやめる。待つのをやめた後に process が終わると、
 保存先に `.gen-*.tmp` が残ることがある（暗号文だけが入る）。`verify` は写しの hash を全件照合し、1 件を同じ password で
@@ -247,8 +265,9 @@ OS credentialが無くてもmaster passwordがあれば復旧できる。source�
 export先へ引き継ぐため、同じ論理vaultとして扱える。
 
 password違いまたはage暗号文の破損は、ageの制約上 `ErrWrongPassword` として同じ扱いになる。
-future formatは更新を要求し、provider credentialのvault ID不一致はstale credentialとして
-停止する。これらを越える自動復旧、Google Drive API、cloud同期の監視はkinkoの責務ではない。
+future formatは更新を要求し、provider credentialのpasswordで開けない場合とvault ID不一致はstale
+credentialとして停止する。provider credentialを得た後でも、保管庫が無い・読めない・新しい形式などの
+理由は、その理由のまま表示して停止する（password promptへは進まない）。これらを越える自動復旧、Google Drive API、cloud同期の監視はkinkoの責務ではない。
 
 変更前後の暗号文は、原本のフォルダの外（OS の利用者データ領域）へ自動で世代保存する（上の「手元の世代」。
 同じ disk なので PC 全損の備えには数えない）。利用者が `kinko backup add` で指定した保存先（別媒体・別 PC）へは
@@ -275,6 +294,8 @@ future formatは更新を要求し、provider credentialのvault ID不一致はs
 - 侵害された OS、管理者権限、キーロガー、デバッガ、メモリダンプ
 - `get` の標準出力をログ、履歴、ファイル、AI の会話へ流す操作
 - 子プロセスが個別 secret を表示、保存、外部送信すること
+- 入手元を信頼できないテンプレート（保管庫の任意の名前を参照し、`LD_PRELOAD`・`NODE_OPTIONS` など子が読み込む
+  コードを変える環境変数を設定できる。kinko は参照名と変数名を制限しない）
 - 子孫プロセスへの環境変数継承
 - swap、hibernation、crash dump に平文が残る可能性
 - 弱いマスターパスワードに対するオフライン推測
@@ -306,7 +327,8 @@ future formatは更新を要求し、provider credentialのvault ID不一致はs
 - 保管庫、実値入り `.env`、パスワードを Git へ入れない
 - `add` の値は原則として引数ではなく非表示入力で渡す
 - `KINKO_PASSWORD` は非対話処理に限定し、手作業の常設環境変数にしない
-- `run` で起動するコマンドを信頼境界として扱う
+- `run` で起動するコマンドと、読み込むテンプレートの両方を信頼境界として扱う（テンプレートは保管庫の任意の名前を
+  参照でき、`NODE_OPTIONS` などの任意の環境変数を設定できる）
 - `export` のバックアップを本体とは別の安全な場所へ置く
 - PC の故障に備えるなら、保管庫と別のディスクの保存先を `kinko backup add` で登録し、`backup verify` で開けることを確かめる
 - 世代ファイルを直接 `add` / `rm` しない（`backup restore` で新しい file に戻してから使う）
@@ -351,6 +373,9 @@ future formatは更新を要求し、provider credentialのvault ID不一致はs
 | 子へマスターパスワードを渡さない | `TestChildEnvironmentDoesNotInheritVaultPassword` |
 | 親環境の同じ名前よりテンプレートの値が子へ届く | `TestTemplateValueWinsOverParentEnvironment` |
 | テンプレートで予約変数を再注入させない | `TestExpandRejectsReservedPasswordVariable` |
+| 停止の signal で `run` が子より先に終わらない | `TestRunWaitsForChildAfterStopSignal` |
+| Unix の `run` は子に置き換わり、process group への signal が子へ 1 回だけ届き、子の signal による終了がそのまま見える | `TestRunReplacesKinkoWithChild`, `TestRunGroupStopSignalReachesChildOnce`, `TestRunChildSignalDeathIsSeenAsSignal` |
+| 子に置き換わってもテンプレートの値が親環境の同じ名前より優先される | `TestLastValueEnvironmentKeepsTemplateValue` |
 | テンプレートの 1 行の上限 | `TestExpandLineLengthLimit` |
 | 変更前後の世代と lineage | `TestGenerationsKeepEveryStepAndLinkLineage`, `TestLegacyVaultBaselineIsStored` |
 | 世代を保存できなければ原本を変えない・中断候補と印の修復 | `TestGenerationStoreFailureLeavesVaultUnchanged`, `TestInterruptedSavesAreReconciled` |
@@ -358,6 +383,8 @@ future formatは更新を要求し、provider credentialのvault ID不一致はs
 | PC 外への追記だけの転送・抜いた保存先の取り違え | `TestPushCopiesCommittedGenerationsAppendOnly`, `TestOfflineDestinationIsNotRecreatedAndProtectsGenerations` |
 | 保存先の確認・非上書きの復元 | `TestVerifyDestinationOpensTheLiveCopyAndDetectsDamage`, `TestRestoreWritesANewFileAndLeavesTheVault` |
 | 保存先に置かれたリンクを辿らない | `TestVerifyDoesNotWriteThroughAPlantedLink`, `TestLinkedBackupFolderIsNotUsed` |
+| hard link 非対応の保存先を登録しない・壊れた写しの世代を整理しない | `TestAddDestinationRejectsFilesystemWithoutHardLinks`, `TestPruneKeepsGenerationWhoseDestinationCopyIsDamaged` |
+| 保存先の file は通常 file として上限まで読み、リンク・FIFO・大きな目印で止まらない | `TestDestinationMarkerIsReadOnlyAsASmallPlainFile`, `TestVerifyDestinationTreatsALinkedCopyAsDamaged`, `TestRestoreRefusesALinkedGeneration`, `TestDestinationReadsDoNotWaitOnASwappedInFIFO`, `TestDestinationStatesDoNotWaitOnAFIFOMarker`（後ろ 2 つは Linux / macOS） |
 | 書き込みと転送の同時実行・時計の巻き戻り | `TestPushWhileWritingKeepsDestinationConsistent`, `TestClockRollbackDoesNotLoseGenerations` |
 | 製品の scrypt の強さ（test だけ下げる） | `TestProductionSaveKeepsDefaultScryptWorkFactor` |
 | backup command の一連操作と出力に値が出ない | `TestBackupCommandsEndToEnd`, `TestBackupOutputHasNoSecretValues` |
@@ -370,7 +397,7 @@ case-insensitive password 非継承を検査する。`TestGetClosedStdoutFailsIn
 各 SHA で何が実行できたか、skip と実機未確認は案件 report に記録し、test の存在だけで成功としない。
 release 前には対象 OS の実 CLI と native user-presence を別々に再確認する必要がある。
 
-FAT / exFAT など hard link 非対応 FS での新規作成・export は非対応であり、安全に失敗する。
+FAT / exFAT など hard link 非対応 FS での新規作成・export・`backup add` の保存先は非対応であり、安全に失敗する。
 未検証の FS を対応済みとは扱わない。
 
 ## CI toolchain と native source 検査

@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	unlockservice "github.com/ishizakahiroshi/kinko/internal/unlock"
 	"github.com/ishizakahiroshi/kinko/internal/vault"
@@ -23,6 +24,9 @@ type CommandOptions struct {
 	Provider unlockservice.Provider
 	// ProviderTimeoutはprovider呼び出しのdeadline。0なら共通既定値を使う。
 	ProviderTimeout time.Duration
+	// ReplaceProcessはrunの子でkinkoのprocessを置き換える（Unixのexecve。mainが設定する）。
+	// in-processのtestは自分のprocessを置き換えないよう指定しない。Windowsでは効果がない。
+	ReplaceProcess bool
 }
 
 func (options CommandOptions) provider() unlockservice.Provider {
@@ -82,6 +86,10 @@ func AddWithOptions(args []string, options CommandOptions) error {
 	if name == "" {
 		return errors.New("kinko: 名前が空です")
 	}
+	// 保管庫を開く前（password を聞く前）に止める。vault.Set も同じ検査をする。
+	if !utf8.ValidString(name) {
+		return vault.ErrInvalidUTF8
+	}
 
 	var value string
 	if len(args) >= 2 {
@@ -94,6 +102,9 @@ func AddWithOptions(args []string, options CommandOptions) error {
 			return err
 		}
 		value = v
+	}
+	if !utf8.ValidString(value) {
+		return vault.ErrInvalidUTF8
 	}
 
 	path, err := VaultPath()

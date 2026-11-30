@@ -61,8 +61,8 @@ func (p *LinuxProvider) Setup(ctx context.Context, route Route, vaultID, passwor
 		// common service may safely use the explicit master-password fallback.
 		return NewProviderError(ErrorUnavailable)
 	}
-	if len(unlocked) > 0 && !replace {
-		return NewProviderError(ErrorAlreadyConfigured)
+	if err := linuxSetupConflict(collection, unlocked, replace); err != nil {
+		return err
 	}
 
 	payload, err := json.Marshal(linuxCredentialPayload{VaultID: vaultID, Password: password})
@@ -203,6 +203,37 @@ func (p *LinuxProvider) Disable(ctx context.Context, route Route) error {
 	}
 	return nil
 }
+
+// linuxSetupConflict decides whether Setup may write over the items it found.
+// CreateItem with replace only replaces an item in the same collection, so an
+// existing item in another collection would survive as a second match and
+// every later unlock would stop as corrupt-entry. Refuse instead of writing.
+func linuxSetupConflict(collection dbus.ObjectPath, unlocked []dbus.ObjectPath, replace bool) error {
+	if len(unlocked) == 0 {
+		return nil
+	}
+	if !replace {
+		return NewProviderError(ErrorAlreadyConfigured)
+	}
+	prefix := string(collection) + "/"
+	for _, item := range unlocked {
+		if !strings.HasPrefix(string(item), prefix) {
+			return linuxOtherCollectionError{}
+		}
+	}
+	return nil
+}
+
+// linuxOtherCollectionError is already-configured with guidance. It names no
+// collection or item path.
+type linuxOtherCollectionError struct{}
+
+func (linuxOtherCollectionError) Error() string {
+	return "kinko: 既存の端末解除credentialが既定以外のcollectionにあるため、--replaceでは置き換えられません。" +
+		"kinko unlock disable で消してから kinko unlock setup をやり直してください"
+}
+
+func (linuxOtherCollectionError) Unwrap() error { return NewProviderError(ErrorAlreadyConfigured) }
 
 type linuxCredentialPayload struct {
 	VaultID  string `json:"vault_id"`

@@ -99,6 +99,10 @@ func TestWindowsCredentialTargetIsOpaque(t *testing.T) {
 	if strings.Contains(target, route.Path) || !strings.HasPrefix(target, windowsCredentialPrefix) {
 		t.Fatalf("credential target = %q, want opaque route key", target)
 	}
+	marker := windowsMarkerTarget(route)
+	if strings.Contains(marker, route.Path) || !strings.HasPrefix(marker, windowsMarkerPrefix) || marker == target {
+		t.Fatalf("marker target = %q, want an opaque name separate from the password entry", marker)
+	}
 }
 
 func TestWindowsVaultIDValidation(t *testing.T) {

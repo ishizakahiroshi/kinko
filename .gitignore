@@ -67,6 +67,8 @@ docs/local/
 scripts/local/
 # 監査証跡（ai-audit-prompts の report）。public リポのため追跡しない。
 /docs/ai-audit-prompts/
+# 外の AI への依頼書・進捗・レビュー記録。public リポのため追跡しない（非公開の側で持つ）。
+/docs/bot/
 # === 認証情報・secrets・鍵（public へ絶対に出さない） ===
 *.pem
 *.key
@@ -80,10 +82,16 @@ id_ed25519
 secrets.*
 *.secret.*
 *credential*
-# 例外: Credential Manager adapter の Go source（2026-09-01 owner 承認）。
-# 上の *credential* に一致して commit 7c68eca から黙って欠落し、
+# 例外: ソース・テスト・文書は拡張子で必ず追跡する（否定は後ろの行が勝つので、上の 2 行より後ろに置く）。
+# 上の *credential* / secrets.* に一致した windows_credential.go が commit 7c68eca から黙って欠落し、
 # push 済みブランチが Windows でコンパイル不能になっていた（undefined: windowsCredentialManager）。
-!internal/unlock/windows_credential.go
+# <名前>_test.go が欠落すると CI は緑のまま回帰テストだけが消えるため、1 件ずつの例外にしない。
+# 中身の秘密は CI の gitleaks と doxguard が見る。
+!*.go
+!*.md
+# 上の否定で戻ってしまうローカル/プライベート追記と作業ノートは、もう一度外す。
+*.local.*
+*.local.md
 .netrc
 .npmrc
 .pypirc

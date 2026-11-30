@@ -47,6 +47,37 @@ func TestLinuxSecretServiceNoPromptSentinel(t *testing.T) {
 	}
 }
 
+func TestLinuxSetupReplaceRefusesItemsInAnotherCollection(t *testing.T) {
+	current := dbus.ObjectPath("/org/freedesktop/secrets/collection/example")
+	inCurrent := dbus.ObjectPath("/org/freedesktop/secrets/collection/example/item1")
+	elsewhere := dbus.ObjectPath("/org/freedesktop/secrets/collection/other/item1")
+	lookalike := dbus.ObjectPath("/org/freedesktop/secrets/collection/example2/item1")
+
+	if err := linuxSetupConflict(current, nil, false); err != nil {
+		t.Fatalf("first setup refused: %v", err)
+	}
+	if err := linuxSetupConflict(current, []dbus.ObjectPath{inCurrent}, true); err != nil {
+		t.Fatalf("replace within the default collection refused: %v", err)
+	}
+	kind, ok := ProviderErrorKindOf(linuxSetupConflict(current, []dbus.ObjectPath{inCurrent}, false))
+	if !ok || kind != ErrorAlreadyConfigured {
+		t.Fatal("setup without --replace did not report already-configured")
+	}
+	for _, items := range [][]dbus.ObjectPath{{elsewhere}, {lookalike}, {inCurrent, elsewhere}} {
+		err := linuxSetupConflict(current, items, true)
+		kind, ok := ProviderErrorKindOf(err)
+		if !ok || kind != ErrorAlreadyConfigured {
+			t.Fatalf("replace with an item outside the default collection = %v, want already-configured", err)
+		}
+		if !strings.Contains(err.Error(), "kinko unlock disable") {
+			t.Fatalf("error = %v, want guidance to run unlock disable", err)
+		}
+		if strings.Contains(err.Error(), "/org/freedesktop") {
+			t.Fatalf("error exposes a Secret Service path: %v", err)
+		}
+	}
+}
+
 func TestLinuxSecretServiceObjectPathsRejectEmptySentinels(t *testing.T) {
 	for _, path := range []dbus.ObjectPath{"", "/", "invalid", "//", "/invalid-path"} {
 		if validSecretObjectPath(path) {
