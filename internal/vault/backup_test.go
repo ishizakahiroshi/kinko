@@ -408,8 +408,16 @@ func TestPruneKeepsGenerationWhoseDestinationCopyIsDamaged(t *testing.T) {
 	if damaged == "" || intact == "" {
 		t.Fatalf("not enough old generations: %d", len(local))
 	}
+	// The damaged copy keeps the original size and differs in one byte, so only
+	// the hash comparison can tell it from an intact copy.
 	col := v.destinationCollection(d)
-	if err := os.WriteFile(filepath.Join(col, damaged+generationExt), []byte("damaged copy"), 0o600); err != nil {
+	copyPath := filepath.Join(col, damaged+generationExt)
+	data, err := os.ReadFile(copyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data[len(data)/2] ^= 0xff
+	if err := os.WriteFile(copyPath, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
 
