@@ -28,7 +28,7 @@ type windowsCredentialStore interface {
 // current userのCredential Managerを組み合わせるadapterである。
 //
 // Credential Manager単体はuser verificationを強制しないため、Unlockは
-// 登録の有無を確かめた後、consent verifierを呼び、成功した場合だけcredentialを使う。
+// 常にconsent verifierを先に呼び、成功した場合だけcredentialを読む。
 // この分離をStatusのapplication-gatedとして明示する。
 type WindowsProvider struct {
 	verifier windowsConsentVerifierAPI
@@ -97,17 +97,6 @@ func (p *WindowsProvider) Unlock(ctx context.Context, route Route) (Credential, 
 	}
 	if err := p.verifier.supported(ctx); err != nil {
 		return Credential{}, err
-	}
-	// Check registration before the Hello prompt, as Status does, so an
-	// unconfigured route falls back to the master password without a dialog.
-	// Credential Manager does not gate reads on user verification, so this
-	// existence check exposes nothing new; the blob is wiped immediately.
-	exists, err := p.store.configured(route)
-	if err != nil {
-		return Credential{}, err
-	}
-	if !exists {
-		return Credential{}, NewProviderError(ErrorNotConfigured)
 	}
 	if err := p.verifier.verify(ctx); err != nil {
 		return Credential{}, err

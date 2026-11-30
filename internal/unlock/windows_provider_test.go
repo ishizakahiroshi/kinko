@@ -46,8 +46,6 @@ func (v *fakeWindowsVerifier) verify(ctx context.Context) error {
 }
 
 type countingWindowsCredentialStore struct {
-	exists          bool
-	configuredErr   error
 	configuredCalls int
 	readCalls       int
 	writeCalls      int
@@ -56,10 +54,7 @@ type countingWindowsCredentialStore struct {
 
 func (s *countingWindowsCredentialStore) configured(Route) (bool, error) {
 	s.configuredCalls++
-	if s.configuredErr != nil {
-		return false, s.configuredErr
-	}
-	return s.exists, nil
+	return false, nil
 }
 
 func (s *countingWindowsCredentialStore) read(Route) ([]byte, error) {
@@ -172,9 +167,7 @@ func TestWindowsPostVerificationReadFailureNeverFallsBack(t *testing.T) {
 		errors.New("synthetic-private-detail"),
 	} {
 		verifier := &fakeWindowsVerifier{build: 22000}
-		// The credential existed when checked, then the read after Hello failed.
 		store := &failingWindowsCredentialStore{readErr: readErr}
-		store.exists = true
 		provider := &WindowsProvider{verifier: verifier, store: store}
 		readerCalled := false
 		result, err := OpenVault(context.Background(), filepath.Join(t.TempDir(), "vault.age"), OpenOptions{
@@ -197,49 +190,11 @@ func TestWindowsPostVerificationReadFailureNeverFallsBack(t *testing.T) {
 
 func TestWindowsCanceledVerificationNeverReadsCredential(t *testing.T) {
 	verifier := &fakeWindowsVerifier{build: 22000, verifyErr: NewProviderError(ErrorCanceled)}
-	store := &countingWindowsCredentialStore{exists: true}
+	store := &countingWindowsCredentialStore{}
 	provider := &WindowsProvider{verifier: verifier, store: store}
 	_, err := provider.Unlock(context.Background(), Route{Key: strings.Repeat("a", 32)})
 	requireWindowsProviderErrorKind(t, err, ErrorCanceled)
-	if store.readCalls != 0 {
+	if store.readCalls != 0 || store.configuredCalls != 0 {
 		t.Fatal("canceled verification read credential storage")
-	}
-}
-
-func TestWindowsUnconfiguredUnlockFallsBackBeforeHello(t *testing.T) {
-	verifier := &fakeWindowsVerifier{build: 22000, availabilityValue: AvailabilityAvailable}
-	store := &countingWindowsCredentialStore{}
-	provider := &WindowsProvider{verifier: verifier, store: store}
-	path := filepath.Join(t.TempDir(), "vault.age")
-
-	readerCalled := false
-	_, err := OpenVault(context.Background(), path, OpenOptions{
-		Provider:    provider,
-		Interactive: true,
-		ReadPassword: func(string) (string, error) {
-			readerCalled = true
-			return "", errors.New("synthetic reader stop")
-		},
-	})
-	if !readerCalled {
-		t.Fatalf("error = %v, want the master password reader after an unconfigured provider", err)
-	}
-	if verifier.verifyCalls != 0 || store.readCalls != 0 {
-		t.Fatalf("calls = verify:%d read:%d, want no Hello prompt and no credential read when unconfigured",
-			verifier.verifyCalls, store.readCalls)
-	}
-
-	_, err = provider.Unlock(context.Background(), Route{Key: strings.Repeat("c", 32)})
-	requireWindowsProviderErrorKind(t, err, ErrorNotConfigured)
-}
-
-func TestWindowsConfiguredCheckFailureStopsBeforeHello(t *testing.T) {
-	verifier := &fakeWindowsVerifier{build: 22000}
-	store := &countingWindowsCredentialStore{configuredErr: NewProviderError(ErrorCorruptEntry)}
-	provider := &WindowsProvider{verifier: verifier, store: store}
-	_, err := provider.Unlock(context.Background(), Route{Key: strings.Repeat("d", 32)})
-	requireWindowsProviderErrorKind(t, err, ErrorCorruptEntry)
-	if verifier.verifyCalls != 0 || store.readCalls != 0 {
-		t.Fatal("a failed existence check continued to Hello or the credential read")
 	}
 }

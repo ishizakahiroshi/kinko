@@ -419,9 +419,8 @@ kinko_password=value
 FAT / exFAT など hard link 非対応 FS での新規作成・export・`backup add` の保存先は非対応であり、安全に失敗する。
 未検証の FS を対応済みとは扱わない。
 
-Windows は Hello の本人確認の前に Credential Manager の登録の有無を確かめ（`unlock status` と同じ確認）、
-未登録なら Hello を出さず master password へ fallback する。Credential Manager は読出しに本人確認を
-求めないため、この確認で新たに露出するものはない。本人確認後に credential 読出しが失敗した場合は、
-その間に削除された場合・一時的な store failure を含め `credential-read-failed` で停止する。その
-invocation では password へ戻らない。明示的に `--master-password` を指定した別 invocation で再実行できる。Linux Secret Service の prompt不要 sentinel `/` は成功として扱い、
+Windows の Hello 本人確認後に credential 読出しが失敗した場合は、未登録・削除済み・一時的な
+store failure を含め `credential-read-failed` で停止する。その invocation では password へ戻らない。
+明示的に `--master-password` を指定した別 invocation で再実行できる。未登録確認のために本人確認前へ
+credential read を移していない。Linux Secret Service の prompt不要 sentinel `/` は成功として扱い、
 実際の prompt object は起動せず停止する。これらの合成 test は native acceptance の証明ではない。
