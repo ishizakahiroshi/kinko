@@ -347,8 +347,24 @@ func remoteCopyMatches(col, hash string, size int64) bool {
 	if err != nil || !info.Mode().IsRegular() || info.Size() != size {
 		return false
 	}
-	data, err := os.ReadFile(path)
+	f, err := openForReadNoWait(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	opened, err := f.Stat()
+	if err != nil || !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
+		return false
+	}
+	data, err := io.ReadAll(io.LimitReader(f, size+1))
 	return err == nil && int64(len(data)) == size && hashHex(data) == hash
+}
+
+// openForReadNoWait opens path for reading without waiting on a FIFO that was
+// put in place after the caller's Lstat. Callers still check the opened file
+// with Stat before reading it.
+func openForReadNoWait(path string) (*os.File, error) {
+	return os.OpenFile(path, os.O_RDONLY|openNoWaitFlag, 0)
 }
 
 // probeHardLink confirms that the destination's filesystem supports hard
@@ -522,7 +538,7 @@ func readVerifiedRecord(col string) (prefix, at string, invalid bool) {
 	if err != nil || !before.Mode().IsRegular() {
 		return "", "", true
 	}
-	f, err := os.Open(path)
+	f, err := openForReadNoWait(path)
 	if err != nil {
 		return "", "", true
 	}
