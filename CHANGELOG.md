@@ -22,6 +22,28 @@
   変更のたびに追記だけで写し（最大 2 秒待ち）、削除・上書きはしない。復元は新しいファイルへ書き、今の保管庫は変えない
 - 環境変数 `KINKO_GENERATIONS_DIR`（手元の世代の置き場）
 
+### Changed
+
+- source から作るには Go 1.26 以上が必要（age v1.3.2・D-Bus v5.2.4・x/term v0.48.0 などへ更新）
+- Windows の端末解除は、登録のときに値を持たない目印をもう 1 件保存し、解除のときは本人確認の前に目印だけを見る。
+  目印より前の版で登録した場合は、`kinko unlock setup` をもう一度実行すると目印が足される（それまでは master password の入力へ進む）
+- `run` の停止の扱い: Unix では `kinko` が子の command に置き換わり、signal は子へ 1 回だけ直接届く。Windows では
+  Ctrl+C などを受けても子の終了を待つ
+
+### Fixed
+
+- 正しい UTF-8 でない名前・値を保存する前に断る
+- PC 外の保存先: hard link を作れない filesystem は登録のときに断る。古い世代を消す前に写しを hash で照合する。
+  保存先のファイルは通常ファイルだけを上限付きで読み、検証の記録は形を確かめてから表示する
+- 端末解除: 未登録なら本人確認の前に master password へ進み、保管庫を開けないときの原因をそのまま伝える
+- Linux の `unlock setup --replace` で、既存の credential が別の collection にあれば止める
+- 保管庫のフォルダがまだ無いときも `kinko init` の案内を出す
+
+### Documentation
+
+- env テンプレートを、子へ渡すコマンドと同じ信頼境界として明記
+- AI エージェントごとに保管庫とパスワードを分ける運用と、別 OS ユーザーが要る境界（`examples/per-agent-vaults.md`）
+- 合成データの手順で、世代（`KINKO_GENERATIONS_DIR`）も一時フォルダへ向ける
 ### 確認の状態
 
 - マスターパスワード方式は Windows / macOS / Linux の CI で test 済み
