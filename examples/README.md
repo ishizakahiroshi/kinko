@@ -5,13 +5,15 @@ Go 1.26 は source の最低言語版です。日常利用には security patch 
 新規作成・export は hard link 対応のローカル FS が必要です。FAT / exFAT は非対応です。
 実 vault、実 password、実 token は使わない。端末解除も使わない。
 
-まず新しい一時 directory を選び、保管庫の場所を指定する。
+まず新しい一時 directory を選び、保管庫の場所を指定する。`add` や `rm` のたびに残る世代も同じ一時 directory へ向け、
+利用者の設定ディレクトリに合成 vault の世代を残さない。
 
 POSIX shell:
 
 ```sh
 demo=$(mktemp -d)
 export KINKO_VAULT="$demo/vault.age"
+export KINKO_GENERATIONS_DIR="$demo/generations"
 unset KINKO_PASSWORD
 ```
 
@@ -21,6 +23,7 @@ PowerShell:
 $demo = Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString())
 New-Item -ItemType Directory $demo | Out-Null
 $env:KINKO_VAULT = Join-Path $demo 'vault.age'
+$env:KINKO_GENERATIONS_DIR = Join-Path $demo 'generations'
 Remove-Item Env:KINKO_PASSWORD -ErrorAction SilentlyContinue
 ```
 
@@ -47,7 +50,7 @@ go run . --master-password rm example-service/token
 go run . --master-password list
 ```
 
-終了後は指定した一時 directory と環境変数だけを片付ける。実 vault の場所へこの手順を流用しない。
+終了後は指定した一時 directory と環境変数（`KINKO_VAULT`・`KINKO_GENERATIONS_DIR`）だけを片付ける。実 vault の場所へこの手順を流用しない。
 lock が残った場合は、全 writer が終了したことを確認してから正規化対象の空 `.lock` directory だけを除く。
 
 non-TTY の値省略 `add` は「値1行、password 1行」。`init` は「password、確認」の2行、
