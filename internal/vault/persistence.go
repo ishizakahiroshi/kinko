@@ -18,6 +18,9 @@ var ErrLocked = errors.New("kinko: 保管庫は書込み中、または未解除
 // ErrConflict means the snapshot changed since Open; reopen before retrying.
 var ErrConflict = errors.New("kinko: 保管庫が変更されています。開き直して再実行してください")
 
+// ErrAlreadyExists means a create operation found an existing vault.
+var ErrAlreadyExists = errors.New("kinko: 保管庫は既に存在します。上書きはしません")
+
 // canonicalPath pins a stable absolute target, including existing symlinks and
 // symlinked parent directories. Dangling symlinks are never creation targets.
 func canonicalPath(path string, create bool) (string, error) {
@@ -86,7 +89,7 @@ func (v *Vault) checkSnapshot() ([]byte, error) {
 		return nil, fmt.Errorf("kinko: 保管庫を確認できません: %w", err)
 	}
 	if !v.loaded {
-		return nil, fmt.Errorf("kinko: 保管庫が既にあります: %w", ErrConflict)
+		return nil, ErrAlreadyExists
 	}
 	if !info.Mode().IsRegular() {
 		return nil, ErrConflict

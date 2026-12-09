@@ -102,9 +102,10 @@ kinko unlock setup --dry-run
 残るため非推奨です。
 
 `init` の余分な引数、`list` の2個以上の引数、空の名前、不正な option は入力前に拒否します。
-`add` の複数の値引数は従来どおり space で結合します。`-` で始まる名前には
-`kinko get -- -example` のように `--` を指定してください。non-TTY の値省略 `add` は
+名前に改行・端末制御文字・不可視文字は使えません。`add` の複数の値引数は従来どおり space で結合します。
+`-` で始まる名前には `kinko get -- -example` のように `--` を指定してください。non-TTY の値省略 `add` は
 「値1行、password 1行」の順です。`get` は末尾改行を付けず、stdout の書込み失敗は非0終了です。
+`kinko help add` や `kinko add --help` でコマンドごとの使い方を確認できます。
 
 新しい一時保管庫で一連の操作を試す手順と、実値を含まないテンプレートを
 [合成データの例](examples/README.md) に用意しています。
@@ -161,6 +162,7 @@ signal は子へ 1 回だけ届き、終了コードも子のものになりま�
 | `kinko backup verify <場所>` | 保存先の写しを読み戻し、今のパスワードで開けるか確かめる |
 | `kinko backup restore <世代> <復元先>` | 世代を新しいファイルへ復元する（上書きしない） |
 | `kinko version` | バージョンを表示する |
+| `kinko help [コマンド]` | 全体またはコマンドの使い方を表示する |
 
 厳密な引数、別名、出力契約は [CLI reference](docs/reference_cli.md) を参照してください。
 
