@@ -81,6 +81,20 @@ func TestAddWithOptionsRejectsInvalidUTF8BeforeOpeningVault(t *testing.T) {
 	}
 }
 
+func TestAddWithOptionsRejectsControlNameBeforeOpeningVault(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "vault.age")
+	t.Setenv(EnvVaultPath, path)
+	t.Setenv(EnvPassword, "synthetic-master-password")
+
+	err := AddWithOptions([]string{"example-service/one\ntwo", "synthetic-value"}, CommandOptions{})
+	if !errors.Is(err, vault.ErrInvalidName) {
+		t.Fatalf("err = %v, want ErrInvalidName", err)
+	}
+	if _, statErr := os.Stat(path); !os.IsNotExist(statErr) {
+		t.Fatalf("保管庫が作られた: %v", statErr)
+	}
+}
+
 func TestListWithOptionsFiltersByPrefix(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "vault.age")
 	created, err := vault.Create(path, "synthetic-master-password")

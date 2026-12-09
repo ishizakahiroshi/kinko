@@ -1,10 +1,13 @@
 package cli
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/ishizakahiroshi/kinko/internal/vault"
 )
 
 // withPipedStdin はos.Stdinを、2つの改行区切り入力を順に読めるpipeへ差し替える。
@@ -31,6 +34,25 @@ func withPipedStdin(t *testing.T, lines ...string) {
 		os.Stdin = oldStdin
 		_ = read.Close()
 	})
+}
+
+func TestInitRejectsExistingVaultBeforePasswordInput(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "vault.age")
+	if err := os.WriteFile(path, []byte("synthetic-existing-vault"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(EnvVaultPath, path)
+	t.Setenv(EnvPassword, "")
+	withPipedStdin(t, "input-must-stay-unread")
+
+	err := Init(nil)
+	if !errors.Is(err, vault.ErrAlreadyExists) {
+		t.Fatalf("err = %v, want ErrAlreadyExists", err)
+	}
+	remaining, readErr := readLine(os.Stdin)
+	if readErr != nil || remaining != "input-must-stay-unread" {
+		t.Fatal("既存保管庫の拒否がpassword入力を消費した")
+	}
 }
 
 func TestInitRejectsMismatchedConfirmation(t *testing.T) {

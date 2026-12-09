@@ -29,6 +29,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 
 	"github.com/ishizakahiroshi/kinko/internal/cli"
@@ -70,11 +71,16 @@ func run() error {
 		args = args[1:]
 	}
 	if len(args) == 0 {
-		usage()
-		return errors.New("コマンドを指定してください")
+		return errors.New("コマンドを指定してください（一覧は kinko help）")
 	}
 
 	command, args := args[0], args[1:]
+	if len(args) == 1 && isHelpFlag(args[0]) {
+		if text, ok := commandHelp(command); ok {
+			fmt.Fprint(os.Stdout, text)
+			return nil
+		}
+	}
 
 	switch command {
 	case "init":
@@ -103,19 +109,123 @@ func run() error {
 		fmt.Println(version)
 		return nil
 	case "help", "--help", "-h":
-		if len(args) != 0 {
-			return errors.New("使い方: kinko help")
+		if len(args) == 0 {
+			usage(os.Stdout)
+			return nil
 		}
-		usage()
+		if len(args) != 1 {
+			return errors.New("使い方: kinko help [コマンド]")
+		}
+		text, ok := commandHelp(args[0])
+		if !ok {
+			return fmt.Errorf("不明なコマンド: %s（一覧は kinko help）", args[0])
+		}
+		fmt.Fprint(os.Stdout, text)
 		return nil
 	default:
-		usage()
-		return fmt.Errorf("不明なコマンド: %s", command)
+		return fmt.Errorf("不明なコマンド: %s（一覧は kinko help）", command)
 	}
 }
 
-func usage() {
-	fmt.Fprint(os.Stderr, `kinko — 秘密を暗号化して保管し、1 件ずつ取り出す
+func isHelpFlag(arg string) bool { return arg == "--help" || arg == "-h" }
+
+func canonicalCommand(command string) string {
+	switch command {
+	case "set":
+		return "add"
+	case "ls":
+		return "list"
+	case "remove", "delete":
+		return "rm"
+	case "--version", "-v":
+		return "version"
+	case "--help", "-h":
+		return "help"
+	default:
+		return command
+	}
+}
+
+func commandHelp(command string) (string, bool) {
+	switch canonicalCommand(command) {
+	case "init":
+		return `使い方: kinko init
+
+新しい空の保管庫を作ります。既存の保管庫は上書きしません。
+パスワードは2回入力します。8文字以上必要です。
+`, true
+	case "add":
+		return `使い方: kinko add <名前> [値]
+
+秘密を追加または更新します。値を省くと画面に表示しない入力になります。
+引数で値を渡すと、プロセス一覧やシェル履歴に残るため非推奨です。
+名前に制御文字や不可視文字は使えません。
+`, true
+	case "get":
+		return `使い方: kinko get <名前>
+
+秘密を1件だけ標準出力へ出します。末尾改行は付きません。
+値以外を標準出力へ混ぜません。
+`, true
+	case "list":
+		return `使い方: kinko list [接頭辞]
+
+値は出さず、秘密の名前だけを辞書順で出します。
+接頭辞を付けると case-sensitive で絞り込みます。
+`, true
+	case "rm":
+		return `使い方: kinko rm <名前>
+
+秘密を削除します。変更前の暗号化世代は残ります。
+復元は kinko backup list と kinko backup restore を使います。
+`, true
+	case "run":
+		return `使い方: kinko run --env-file <テンプレート> -- <コマンド> [引数...]
+
+${kinko:名前} を実値へ展開し、子プロセスの環境変数として渡します。
+実値を書いた一時ファイルは作りません。KINKO_PASSWORD は子へ渡しません。
+`, true
+	case "export":
+		return `使い方: kinko export <出力先>
+
+全件を新しい暗号化保管庫へ書き出します。出力先が既にある場合は上書きしません。
+書き出し先のパスワードを空にすると、元と同じパスワードを使います。
+`, true
+	case "unlock":
+		return `使い方: kinko unlock <setup|status|disable> [オプション]
+
+  kinko unlock setup [--dry-run] [--yes] [--replace]   端末解除を登録する
+  kinko unlock status                                  状態だけを表示する
+  kinko unlock disable [--dry-run] [--yes]             端末解除を無効にする
+`, true
+	case "backup":
+		return `使い方: kinko backup <status|list|add|remove|push|verify|restore> ...
+
+  kinko backup status                     世代と保存先の状態を表示する
+  kinko backup list                       手元の世代を新しい順に表示する
+  kinko backup add <場所>                 PC 外の保存先を登録して写す
+  kinko backup remove <場所> [--yes]      保存先の登録を外す（写しは消さない）
+  kinko backup push                       未転送の世代を保存先へ写す
+  kinko backup verify <場所>              保存先の写しを開けるか確かめる
+  kinko backup restore <世代> <復元先>    世代を新しいファイルへ復元する
+`, true
+	case "version":
+		return `使い方: kinko version
+
+バージョンを表示します。
+`, true
+	case "help":
+		return `使い方: kinko help [コマンド]
+
+全体または指定したコマンドの使い方を表示します。
+`, true
+	default:
+		return "", false
+	}
+}
+
+func usage(out io.Writer) {
+	fmt.Fprint(out, `kinko — 秘密を暗号化して保管し、1 件ずつ取り出す
 
 使い方:
   kinko init                                     保管庫を作る
@@ -135,6 +245,8 @@ func usage() {
   kinko backup push                              未転送の世代を保存先へ写す
   kinko backup verify <場所>                     保存先の写しを開けるか確かめる
   kinko backup restore <世代> <復元先>           世代を新しいファイルへ復元する
+  kinko version                                  バージョンを表示する
+  kinko help [コマンド]                          全体またはコマンドの使い方を表示する
 
 オプション:
   kinko --master-password <command> ...          OS providerを使わずpasswordを入力する

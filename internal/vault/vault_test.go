@@ -100,6 +100,32 @@ func TestSetは不正なUTF8の名前と値を拒否し保管庫は開けるま�
 	}
 }
 
+func TestSetは制御文字や不可視文字を含む名前を拒否する(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "vault.age")
+	v, err := Create(path, testPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{
+		"example-service/one\ntwo",
+		"example-service/\x1btwo",
+		"example-service/\u200btwo",
+		"example-service/\u2028two",
+	} {
+		if err := v.Set(name, "synthetic-value"); !errors.Is(err, ErrInvalidName) {
+			t.Errorf("Set(%q) err = %v, want ErrInvalidName", name, err)
+		}
+	}
+	if v.Count() != 0 {
+		t.Fatalf("拒否したはずの項目が残っている: %d 件", v.Count())
+	}
+	for _, name := range []string{"example-service/日本語", "example service/token with spaces"} {
+		if err := v.Set(name, "synthetic-value"); err != nil {
+			t.Errorf("Set(%q) を拒否した: %v", name, err)
+		}
+	}
+}
+
 func Test親ディレクトリが無い保管庫はinitの案内を出す(t *testing.T) {
 	for name, path := range map[string]string{
 		"file":   filepath.Join(t.TempDir(), "vault.age"),
@@ -435,8 +461,8 @@ func TestCreateは保存時にも既存を置き換えない(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := readCiphertext(t, path)
-	if err := stale.Save(testPassword); !errors.Is(err, ErrConflict) {
-		t.Fatalf("stale create must return ErrConflict, got %v", err)
+	if err := stale.Save(testPassword); !errors.Is(err, ErrAlreadyExists) {
+		t.Fatalf("stale create must return ErrAlreadyExists, got %v", err)
 	}
 	if !bytes.Equal(before, readCiphertext(t, path)) {
 		t.Fatal("stale create changed the existing ciphertext")

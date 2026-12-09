@@ -26,6 +26,11 @@ func Init(args []string) error {
 	if err != nil {
 		return err
 	}
+	if _, err := os.Lstat(path); err == nil {
+		return fmt.Errorf("%w: %s", vault.ErrAlreadyExists, path)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("kinko: 保管庫の場所を確認できません: %w", err)
+	}
 
 	password, err := ReadPassword("保管庫のパスワード: ")
 	if err != nil {
