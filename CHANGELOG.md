@@ -21,6 +21,7 @@
   上限 512 MiB）。`kinko backup status / list / add / remove / push / verify / restore`。登録した PC 外の保存先へは
   変更のたびに追記だけで写し（最大 2 秒待ち）、削除・上書きはしない。復元は新しいファイルへ書き、今の保管庫は変えない
 - 環境変数 `KINKO_GENERATIONS_DIR`（手元の世代の置き場）
+- `kinko help <コマンド>` と `<コマンド> --help` によるコマンド別の使い方表示
 
 ### Changed
 
@@ -29,6 +30,7 @@
   目印より前の版で登録した場合は、`kinko unlock setup` をもう一度実行すると目印が足される（それまでは master password の入力へ進む）
 - `run` の停止の扱い: Unix では `kinko` が子の command に置き換わり、signal は子へ 1 回だけ直接届く。Windows では
   Ctrl+C などを受けても子の終了を待つ
+- help の成功出力は標準出力へ出し、引数エラーでは全体 help を毎回出さず `kinko help` への案内を付ける
 
 ### Fixed
 
@@ -38,6 +40,8 @@
 - 端末解除: 未登録なら本人確認の前に master password へ進み、保管庫を開けないときの原因をそのまま伝える
 - Linux の `unlock setup --replace` で、既存の credential が別の collection にあれば止める
 - 保管庫のフォルダがまだ無いときも `kinko init` の案内を出す
+- 既存の保管庫がある `kinko init` は password を聞く前に分かりやすく拒否する
+- 秘密の名前に改行・端末制御文字・不可視文字を保存前に拒否する
 
 ### Documentation
 

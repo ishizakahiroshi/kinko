@@ -16,7 +16,8 @@ last_reviewed: 2026-10-11
 誤った個数、空白だけの名前、先頭の不明 option は password/value 入力と vault 変更の前に拒否する。
 名前や出力先が `-` で始まる場合は `get -- -example` のように `--` を先に置く。
 `add` の2個目以降は従来どおり値であり、`--word` も値の一部として space で結合する。
-`help` / `version` の余分な引数も拒否する。
+`version` の余分な引数は拒否する。`help` はコマンド名を0個または1個だけ受け付け、
+`<command> --help` も同じコマンドの説明を表示する。
 
 ## コマンド一覧
 
@@ -30,7 +31,7 @@ kinko init
 
 - 8 文字（文字数、byte数ではない。マルチバイト文字も1文字として数える）以上の
   パスワードと確認入力を求める
-- 保管庫が既に存在する場合は上書きせず失敗する
+- 保管庫が既に存在する場合は、password を聞く前に上書きせず失敗する
 - 成功時は保管庫のパスと、復旧手段がない旨を標準出力へ出す
 
 `KINKO_PASSWORD` が設定されている非対話処理では、その値をパスワードと確認入力の
@@ -52,6 +53,7 @@ kinko add example-service/api-token <値>
 - 空値を入力する場合も空の1行を渡す。入力自体の省略とは区別する
 - 値を引数で渡した場合は、process list と shell history に残る警告を標準エラーへ出す
 - 名前の前後の空白は除去し、空の名前は拒否する
+- 名前に改行・端末制御文字・不可視文字（ゼロ幅文字など）は使えない。password や値の入力前に拒否する
 - 名前と値は UTF-8 の文字列に限る。不正な UTF-8 を含む名前は password 入力の前に、
   値は値の入力直後（保管庫を開く前）に拒否する。任意のバイナリは base64 などにして保存する
 - 空文字の値は保存できる
@@ -277,7 +279,13 @@ kinko -v
 kinko help
 kinko --help
 kinko -h
+kinko help add
+kinko add --help
 ```
+
+`help` の成功出力は標準出力へ出す。コマンド名を付けるとそのコマンドだけの説明を出し、
+`<command> --help` も同じ説明を出す。`backup` / `unlock` の説明にはサブコマンド一覧を含める。
+引数エラーの診断は標準エラーへ出し、エラー時には全体 help を毎回出さず `kinko help` への案内を付ける。
 
 source tree の既定 version は `dev`。`.github/workflows/release.yml` は `v*` tag の push で
 linker flag `-X main.version=<tag>` を埋め込んだ成果物を作る。`release/**` branch への push では

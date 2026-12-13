@@ -43,6 +43,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"filippo.io/age"
@@ -66,6 +67,9 @@ var ErrWrongPassword = errors.New("kinko: パスワードが違うか、保管�
 // 置き換える。名前が置き換えで衝突すると重複 key の保管庫が書かれ、以後
 // 開けなくなるので、保存より前に拒否する。値は表示しない。
 var ErrInvalidUTF8 = errors.New("kinko: 名前と値は UTF-8 の文字列にしてください（任意のバイナリは base64 などで保存してください）")
+
+// ErrInvalidName は名前が端末出力や一行一覧を壊す文字を含むことを表す。
+var ErrInvalidName = errors.New("kinko: 名前に制御文字や不可視文字は使えません")
 
 type document struct {
 	Version int                        `json:"version"`
@@ -197,13 +201,31 @@ func (v *Vault) Get(name string) (string, error) {
 	return value, nil
 }
 
-// Set は秘密を追加・更新する。
-func (v *Vault) Set(name, value string) error {
+// ValidateName は保存前の名前が、保存と一覧表示に使える形かを確かめる。
+// 前後の空白は保存時に除去されるため、その除去後の名前を検査する。
+func ValidateName(name string) error {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return errors.New("kinko: 名前が空です")
 	}
-	if !utf8.ValidString(name) || !utf8.ValidString(value) {
+	if !utf8.ValidString(name) {
+		return ErrInvalidUTF8
+	}
+	for _, r := range name {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == '\u2028' || r == '\u2029' {
+			return ErrInvalidName
+		}
+	}
+	return nil
+}
+
+// Set は秘密を追加・更新する。
+func (v *Vault) Set(name, value string) error {
+	name = strings.TrimSpace(name)
+	if err := ValidateName(name); err != nil {
+		return err
+	}
+	if !utf8.ValidString(value) {
 		return ErrInvalidUTF8
 	}
 	v.doc.Secrets[name] = value

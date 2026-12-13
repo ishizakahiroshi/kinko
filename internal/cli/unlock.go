@@ -87,8 +87,8 @@ func AddWithOptions(args []string, options CommandOptions) error {
 		return errors.New("kinko: 名前が空です")
 	}
 	// 保管庫を開く前（password を聞く前）に止める。vault.Set も同じ検査をする。
-	if !utf8.ValidString(name) {
-		return vault.ErrInvalidUTF8
+	if err := vault.ValidateName(name); err != nil {
+		return err
 	}
 
 	var value string
