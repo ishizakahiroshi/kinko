@@ -405,8 +405,9 @@ FAT / exFAT など hard link 非対応 FS での新規作成・export・`backup 
 ## CI toolchain と native source 検査
 
 2026-10-11 の初回 Go CI は Go 1.25.0 の標準ライブラリ警告
-[GO-2026-4971](https://pkg.go.dev/vuln/GO-2026-4971) を検出したため、許可された範囲で CI を
-[公式 stable Go 1.27.2](https://go.dev/dl/?mode=json) へ更新する。`go.mod` の最低 version と
+[GO-2026-4971](https://pkg.go.dev/vuln/GO-2026-4971) を検出したため、CI の Go を当時の修正版へ上げた。
+2026-12-15 時点では [GO-2026-7038](https://pkg.go.dev/vuln/GO-2026-7038) の修正を含む
+[公式 stable Go 1.27.5](https://go.dev/dl/?mode=json) を CI と release workflow で使う。`go.mod` の最低 version と
 module dependencies は変更しない。3 OS test/vet、Ubuntu race、govulncheck は弱化しない。
 
 Darwin の一時 C memory は `memset_s` を使って消去してから release/free する。
